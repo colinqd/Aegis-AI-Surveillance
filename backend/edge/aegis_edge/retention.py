@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import SessionLocal
-from aegis_edge.models import EventRecordingSegment, RecordingRetentio nAudit, RecordingSegment
+from aegis_edge.models import EventRecordingSegment, RecordingRetentionAudit, RecordingSegment
 
 
 def _safe_path(root: Path, relative: str) -> Path:
