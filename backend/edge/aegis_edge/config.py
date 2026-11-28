@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     max_event_payload_bytes: int = 65536
     recordings_dir: str = "/var/lib/aegis/recordings"
     max_recording_bytes: int = 536870912
+    min_recordings_free_bytes: int = 5368709120
 
     @field_validator("token_pepper")
     @classmethod
