@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from aegis_edge.config import get_settings
 from aegis_edge.models import Device
 from aegis_edge.security import authenticate_device
+from aegis_edge.routers.storage import ensure_recordings_storage_ready
 
 router = APIRouter(
     prefix="/api/v1/sites/{site_id}/devices/{device_id}/recordings",
@@ -55,6 +56,7 @@ async def upload_recording(
         raise HTTPException(status_code=415, detail="content_type_must_be_video_mp4")
 
     settings = get_settings()
+    ensure_recordings_storage_ready(settings)
     started = datetime.fromtimestamp(started_at_ms / 1000, tz=timezone.utc)
     directory = (
         Path(settings.recordings_dir) / site_id / device_id
