@@ -180,7 +180,7 @@ def test_event_link_does_not_create_a_legal_hold_without_explicit_hold(tmp_path)
     now = datetime.now(timezone.utc)
     try:
         with factory() as db:
-            segment, source = _segment(db)
+            segment, source = _segment(db, tmp_path)
             db.add(Event(
                 id=str(uuid4()), site_id=segment.site_id, device_id=segment.device_id,
                 idempotency_key=str(uuid4()), event_type="person_detected", severity="high",
