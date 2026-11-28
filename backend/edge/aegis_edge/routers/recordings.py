@@ -185,7 +185,7 @@ def _upsert_recording_index(
             raise HTTPException(status_code=409, detail="recording_index_conflict")
         segment.relative_path = relative_path
         segment.size_bytes = size_bytes
-        segment.status = "READY"
+        segment.status = "PROTECTED" if segment.protected else "READY"
     db.commit()
 
 
@@ -217,7 +217,8 @@ def link_event_recordings(
     if len(segments) != len(payload.segment_ids):
         raise HTTPException(status_code=404, detail="recording_segment_not_found")
     for segment in segments:
-        db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
+        if db.get(EventRecordingSegment, {"event_id": event_id, "segment_id": segment.id}) is None:
+            db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
         segment.protected = True
         segment.status = "PROTECTED"
     db.commit()
