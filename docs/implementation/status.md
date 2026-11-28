@@ -12,7 +12,8 @@
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
 - [x] Android camera foreground service lifecycle baseline.
 - [x] CameraX back-camera video capture and rolling 45-second segments in app-private storage; finalized files are inspected and only H.264 AVC (`video/avc`) is accepted.
-- [x] Segment finalization metadata: duration, byte size, SHA-256, and start/end timestamps.
+- [x] Segment finalization metadata: duration, byte size, SHA-256, and start/end timestamps; UUID segment IDs match the NAS API contract.
+- [x] Android recording disk-pressure guard: stop below 512 MiB free, resume at 1 GiB, check every 10 seconds, and retry while waiting.
 - [x] Room v3 recording segment index and durable upload-job queue with non-destructive v1-to-v2 and v2-to-v3 migrations.
 - [x] Durable event capture windows and idempotent event-to-segment links; overlapping finalized segments are marked PINNED.
 - [x] Android debug-build CI workflow and recording-policy unit tests.
@@ -23,8 +24,9 @@
 - [ ] Automatic event-source integration that invokes the recording marker.
 - [x] Soft 10 GiB recording quota, six-hour retention worker, and seven-day expiry for unconfigured non-pinned recordings; active/retrying uploads and event-pinned segments are protected.
 - [x] Durable Room NAS upload queue, Android Keystore AES-GCM credential storage, WorkManager network-constrained uploader, idempotency/digest headers, retry handling, periodic reconciliation, and server-side digest verification tests.
-- [x] Site-local FastAPI streaming receiver with device/site authorization, SHA-256 validation, bounded streaming writes, idempotency, and metadata sidecars.
-- [ ] NAS enrollment/configuration UI, event-window expiry, NAS-side volume quota/retention, and end-to-end Android-to-NAS deployment verification.
+- [x] Site-local FastAPI streaming receiver with device/site authorization, SHA-256 validation, bounded streaming writes, idempotency, metadata sidecars, and a configurable NAS free-space reserve.
+- [x] Authenticated NAS storage status endpoint and fail-closed mount validation to prevent writes to the container root when the NAS volume is absent.
+- [ ] NAS enrollment/configuration UI, event-window expiry, NAS-side archival/deletion retention policy, and end-to-end Android-to-NAS deployment verification.
 - [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
 - [ ] Device enrollment UI, authenticated Edge REST calls, and MQTT TLS client integration.
 - [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
