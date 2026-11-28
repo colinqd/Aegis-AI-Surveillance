@@ -111,3 +111,44 @@ Apply Alembic revision `0007_event_retention_legal_holds` after INIT-019.
 - Active legal holds are excluded from retention preview, READY-to-trash transition, and TRASHED purge. Existing manual `protected=true` records remain protected independently.
 - Legacy event-linked segments created before INIT-020 remain protected if they were previously marked `protected=true`; this is intentionally conservative and requires an explicit reviewed migration/release process. No existing hold is silently removed.
 - Policy changes affect future event-to-recording associations; they do not shorten deadlines already assigned to existing recordings. Automatic deletion remains disabled unless the existing two-key operator gate is explicitly enabled.
+
+
+## Site administration and storage governance (INIT-021)
+
+Apply Alembic revision `0008_site_admin_rbac` after INIT-020. This creates site-scoped management identities, role constraints, and an administrative audit ledger.
+
+### Bootstrap and identity lifecycle
+
+- Bootstrap the first site administrator from a trusted Edge operator shell:
+  `python -m aegis_edge.create_site_user --site-id <SITE_UUID> --email admin@example.com --display-name "Site Admin" --role site_admin --ttl-days 90`.
+- The CLI prints the high-entropy bearer token once. Store it in a secret manager; the database stores only its HMAC-SHA-256 digest using `AEGIS_TOKEN_PEPPER`.
+- Subsequent identities can be created by a site administrator through `POST /api/v1/admin/sites/{site_id}/users`; the token is returned once. Users can be revoked through `POST /api/v1/admin/sites/{site_id}/users/{user_id}/revoke`.
+- Management requests use `Authorization: Bearer <SITE_USER_TOKEN>` and `X-Site-User-ID: <SITE_USER_UUID>`. Device tokens and management tokens are separate credential classes.
+- Roles: `viewer` can read site dashboards, recording metadata, retention policies, holds and previews; `operator` can additionally place legal holds; `site_admin` can change storage/retention policies, release holds, manage users and read administrative audit trails.
+- Every request is scoped to the identity's site. Cross-site path parameters are rejected. Tokens expire (default 90 days) and can be revoked. Expose these APIs only behind HTTPS and a trusted identity/network boundary; MFA, SSO/OIDC federation, rate limiting, token rotation, and account recovery are production hardening work.
+
+### Management endpoints
+
+- `GET /api/v1/admin/sites/{site_id}/storage`: physical NAS capacity, site quota/reservations and recording counts by lifecycle status.
+- `PUT /api/v1/admin/sites/{site_id}/storage-policy`: site-admin-only quota and warning/critical thresholds; writes both policy-specific and admin audit entries.
+- `GET|PUT /api/v1/admin/sites/{site_id}/retention-policies`: view and configure site event/severity retention tiers.
+- `GET /api/v1/admin/sites/{site_id}/recordings`: paginated site-wide recording metadata, integrity status and active-hold indicator; no filesystem path or media bytes are exposed.
+- `GET /api/v1/admin/sites/{site_id}/retention/preview`: site-wide, read-only eligible recording preview. Event links do not become indefinite holds; active Legal Holds and manual protection remain excluded. No delete/execute HTTP endpoint is exposed.
+- `GET|POST /api/v1/admin/sites/{site_id}/legal-holds`: inspect holds and place a hold (site admin or operator).
+- `POST /api/v1/admin/sites/{site_id}/legal-holds/{hold_id}/release`: site-admin-only release; a reason is mandatory.
+- `GET /api/v1/admin/sites/{site_id}/users`, `POST /api/v1/admin/sites/{site_id}/users`, and `POST /api/v1/admin/sites/{site_id}/users/{user_id}/revoke`: site-admin-only user lifecycle.
+- `GET /api/v1/admin/sites/{site_id}/audit` and `GET /api/v1/admin/sites/{site_id}/recording-audit`: administrative and recording-retention audit trails.
+- `GET /api/v1/admin/sites/{site_id}/capacity-history`: recorded capacity samples.
+
+### Capacity trend collection
+
+The dashboard's historical trend is populated by a scheduled collector. Run it every 15 minutes (or choose an interval appropriate for the NAS load):
+`python -m aegis_edge.capacity_snapshot --site-id <SITE_UUID> --minimum-interval-minutes 15`.
+The collector writes physical volume usage, indexed recording bytes, active reservations and quota state to `site_capacity_snapshots`. It does not scan or hash media. The dashboard reports an empty history until the collector has been scheduled. Use a trusted scheduler (systemd timer, cron or container scheduler); do not expose snapshot collection as a device endpoint.
+
+### Safety boundaries
+
+- No browser/API operation physically deletes recordings. The existing operator CLI remains the only retention executor and retains its preview-first plus explicit configuration gate.
+- Site Admin may release Legal Holds; Operator may place but not release them. Release reason and actor are retained in the existing recording-retention audit table.
+- Capacity metrics distinguish physical volume usage from indexed recording bytes and active quota reservations; they are not interchangeable.
+- This phase provides authenticated APIs and the data contract for a management UI. A polished React/Tauri admin UI, OIDC/MFA, approval workflows, immutable external audit export, and PostgreSQL concurrency/security review remain follow-up work.
