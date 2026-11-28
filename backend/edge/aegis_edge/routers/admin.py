@@ -1,0 +1,391 @@
+"""Site-scoped administration APIs for storage governance and recording evidence."""
+from __future__ import annotations
+
+import os
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import exists, func, select
+from sqlalchemy.orm import Session
+
+from aegis_edge.config import get_settings
+from aegis_edge.db import get_db
+from aegis_edge.legal_hold import place_hold, release_hold
+from aegis_edge.models import (
+    RecordingLegalHold, RecordingSegment, SiteAdminAuditEvent, SiteEventRetentionPolicy,
+    SiteEventRetentionPolicyAudit, SiteStoragePolicy, SiteStoragePolicyAudit,
+    SiteUser, StorageQuotaReservation,
+)
+from aegis_edge.retention import _safe_path
+from aegis_edge.routers.storage import ensure_recordings_storage_ready, quota_state, site_storage_usage
+from aegis_edge.security import require_site_roles
+
+router = APIRouter(prefix="/api/v1/admin/sites/{site_id}", tags=["site-administration"])
+READ_ROLES = ("site_admin", "operator", "viewer")
+WRITE_ROLES = ("site_admin", "operator")
+
+
+def _scope(site_id: str, user: SiteUser) -> None:
+    if user.site_id != site_id:
+        raise HTTPException(status_code=403, detail="site_scope_mismatch")
+
+
+def _audit(db: Session, user: SiteUser, action: str, resource_type: str,
+           resource_id: str | None = None, details: dict | None = None) -> None:
+    db.add(SiteAdminAuditEvent(
+        site_id=user.site_id, actor_user_id=user.id, actor_role=user.role,
+        action=action, resource_type=resource_type, resource_id=resource_id,
+        details=details or {},
+    ))
+
+
+class StoragePolicyUpdate(BaseModel):
+    quota_bytes: int = Field(gt=0, le=9_223_372_036_854_775_807)
+    warning_percent: int = Field(ge=1, le=99)
+    critical_percent: int = Field(ge=2, le=100)
+    enabled: bool = True
+
+
+class EventRetentionPolicyUpdate(BaseModel):
+    event_type: str = Field(min_length=1, max_length=64)
+    severity: str = Field(pattern="^(info|low|medium|high|critical)$")
+    retention_days: int = Field(ge=1, le=3650)
+
+
+class LegalHoldCreate(BaseModel):
+    segment_id: str = Field(min_length=36, max_length=36)
+    reason: str = Field(min_length=3, max_length=4000)
+
+
+class LegalHoldRelease(BaseModel):
+    reason: str = Field(min_length=3, max_length=4000)
+
+
+@router.get("/storage")
+def admin_storage_dashboard(
+    site_id: str,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    settings = get_settings()
+    ensure_recordings_storage_ready(settings)
+    if not os.path.isdir(settings.recordings_dir):
+        raise HTTPException(status_code=503, detail="recordings_directory_unavailable")
+    usage = shutil.disk_usage(settings.recordings_dir)
+    policy = db.get(SiteStoragePolicy, site_id)
+    now = datetime.now(timezone.utc)
+    reserved = int(db.scalar(select(func.coalesce(func.sum(
+        StorageQuotaReservation.reserved_bytes
+    ), 0)).where(
+        StorageQuotaReservation.site_id == site_id,
+        StorageQuotaReservation.status == "ACTIVE",
+        StorageQuotaReservation.expires_at > now,
+    )) or 0)
+    counts = db.execute(
+        select(RecordingSegment.status, func.count(RecordingSegment.id),
+               func.coalesce(func.sum(RecordingSegment.size_bytes), 0))
+        .where(RecordingSegment.site_id == site_id)
+        .group_by(RecordingSegment.status)
+    ).all()
+    return {
+        "site_id": site_id,
+        "volume": {"total_bytes": usage.total, "used_bytes": usage.used, "free_bytes": usage.free,
+                   "minimum_free_bytes": settings.min_recordings_free_bytes},
+        "site_quota": quota_state(site_storage_usage(db, site_id), policy, reserved),
+        "recordings_by_status": [
+            {"status": status, "count": count, "size_bytes": int(size or 0)}
+            for status, count, size in counts
+        ],
+        "capacity_history": {"available": False, "reason": "historical_snapshots_not_yet_collected"},
+        "sampled_at": now.isoformat(),
+    }
+
+
+@router.put("/storage-policy")
+def update_storage_policy(
+    site_id: str,
+    payload: StoragePolicyUpdate,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    if payload.warning_percent >= payload.critical_percent:
+        raise HTTPException(status_code=422, detail="warning_must_be_less_than_critical")
+    row = db.scalar(select(SiteStoragePolicy).where(
+        SiteStoragePolicy.site_id == site_id
+    ).with_for_update())
+    action = "UPDATED" if row else "CREATED"
+    if row is None:
+        row = SiteStoragePolicy(site_id=site_id, quota_bytes=payload.quota_bytes)
+        db.add(row)
+    row.quota_bytes = payload.quota_bytes
+    row.warning_percent = payload.warning_percent
+    row.critical_percent = payload.critical_percent
+    row.enabled = payload.enabled
+    db.add(SiteStoragePolicyAudit(
+        site_id=site_id, action=action, quota_bytes=payload.quota_bytes,
+        warning_percent=payload.warning_percent, critical_percent=payload.critical_percent,
+        enabled=payload.enabled, actor=user.id,
+    ))
+    _audit(db, user, "STORAGE_POLICY_" + action, "storage_policy", site_id,
+           payload.model_dump())
+    db.commit()
+    return {"site_id": site_id, "action": action, **payload.model_dump()}
+
+
+@router.get("/retention-policies")
+def list_retention_policies(
+    site_id: str,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    rows = db.scalars(select(SiteEventRetentionPolicy).where(
+        SiteEventRetentionPolicy.site_id == site_id
+    ).order_by(SiteEventRetentionPolicy.event_type, SiteEventRetentionPolicy.severity)).all()
+    return {"site_id": site_id, "policies": [
+        {"event_type": row.event_type, "severity": row.severity,
+         "retention_days": row.retention_days, "updated_at": row.updated_at}
+        for row in rows
+    ]}
+
+
+@router.put("/retention-policies")
+def upsert_retention_policy(
+    site_id: str,
+    payload: EventRetentionPolicyUpdate,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    row = db.scalar(select(SiteEventRetentionPolicy).where(
+        SiteEventRetentionPolicy.site_id == site_id,
+        SiteEventRetentionPolicy.event_type == payload.event_type,
+        SiteEventRetentionPolicy.severity == payload.severity,
+    ).with_for_update())
+    action = "UPDATED" if row else "CREATED"
+    if row is None:
+        row = SiteEventRetentionPolicy(
+            site_id=site_id, event_type=payload.event_type,
+            severity=payload.severity, retention_days=payload.retention_days,
+        )
+        db.add(row)
+    else:
+        row.retention_days = payload.retention_days
+    db.add(SiteEventRetentionPolicyAudit(
+        site_id=site_id, event_type=payload.event_type, severity=payload.severity,
+        retention_days=payload.retention_days, actor=user.id,
+    ))
+    _audit(db, user, "RETENTION_POLICY_" + action, "retention_policy",
+           details=payload.model_dump())
+    db.commit()
+    return {"site_id": site_id, "action": action, **payload.model_dump()}
+
+
+@router.get("/recordings")
+def list_site_recordings(
+    site_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    status: str | None = None,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    active_hold = exists(select(RecordingLegalHold.id).where(
+        RecordingLegalHold.segment_id == RecordingSegment.id,
+        RecordingLegalHold.released_at.is_(None),
+    ))
+    query = select(RecordingSegment, active_hold.label("has_active_legal_hold")).where(
+        RecordingSegment.site_id == site_id
+    )
+    if status:
+        if status not in {"READY", "PROTECTED", "DELETE_PENDING", "TRASHED", "DELETED", "MISSING"}:
+            raise HTTPException(status_code=422, detail="invalid_recording_status")
+        query = query.where(RecordingSegment.status == status)
+    rows = db.execute(query.order_by(RecordingSegment.started_at.desc()).offset(offset).limit(limit)).all()
+    total_query = select(func.count(RecordingSegment.id)).where(RecordingSegment.site_id == site_id)
+    if status:
+        total_query = total_query.where(RecordingSegment.status == status)
+    total = db.scalar(total_query) or 0
+    return {"site_id": site_id, "total": total, "limit": limit, "offset": offset,
+            "recordings": [{
+                "segment_id": seg.id, "device_id": seg.device_id,
+                "started_at": seg.started_at, "ended_at": seg.ended_at,
+                "size_bytes": seg.size_bytes, "sha256": seg.sha256, "codec": seg.codec,
+                "status": seg.status, "protected": seg.protected,
+                "retention_until": seg.retention_until,
+                "integrity_status": seg.integrity_status,
+                "has_active_legal_hold": bool(held),
+            } for seg, held in rows]}
+
+
+@router.get("/retention/preview")
+def site_retention_preview(
+    site_id: str,
+    limit: int = Query(default=500, ge=1, le=2000),
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    settings = get_settings()
+    ensure_recordings_storage_ready(settings)
+    now = datetime.now(timezone.utc)
+    active_hold = exists(select(RecordingLegalHold.id).where(
+        RecordingLegalHold.segment_id == RecordingSegment.id,
+        RecordingLegalHold.released_at.is_(None),
+    ))
+    rows = db.scalars(select(RecordingSegment).where(
+        RecordingSegment.site_id == site_id,
+        RecordingSegment.status == "READY",
+        RecordingSegment.protected.is_(False),
+        RecordingSegment.retention_until.is_not(None),
+        RecordingSegment.retention_until <= now,
+        ~active_hold,
+    ).order_by(RecordingSegment.retention_until).limit(limit)).all()
+    root = Path(settings.recordings_dir)
+    items = []
+    for segment in rows:
+        try:
+            path = _safe_path(root, segment.relative_path)
+            safe, exists_on_disk = True, path.is_file()
+        except ValueError:
+            safe, exists_on_disk = False, False
+        items.append({
+            "segment_id": segment.id, "device_id": segment.device_id,
+            "size_bytes": segment.size_bytes, "retention_until": segment.retention_until,
+            "file_exists": exists_on_disk, "path_safe": safe,
+        })
+    return {"site_id": site_id, "mode": "preview_only", "automatic_deletion_enabled": False,
+            "candidate_count": len(items), "candidate_bytes": sum(x["size_bytes"] for x in items),
+            "candidates": items}
+
+
+@router.get("/legal-holds")
+def list_legal_holds(
+    site_id: str,
+    active_only: bool = True,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    query = select(RecordingLegalHold).where(RecordingLegalHold.site_id == site_id)
+    if active_only:
+        query = query.where(RecordingLegalHold.released_at.is_(None))
+    rows = db.scalars(query.order_by(RecordingLegalHold.placed_at.desc()).offset(offset).limit(limit)).all()
+    return {"site_id": site_id, "legal_holds": [{
+        "hold_id": h.id, "segment_id": h.segment_id, "device_id": h.device_id,
+        "reason": h.reason, "placed_by": h.placed_by, "placed_at": h.placed_at,
+        "released_at": h.released_at, "released_by": h.released_by,
+        "release_reason": h.release_reason,
+    } for h in rows]}
+
+
+@router.post("/legal-holds", status_code=201)
+def create_legal_hold(
+    site_id: str,
+    payload: LegalHoldCreate,
+    user: SiteUser = Depends(require_site_roles(*WRITE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    segment = db.scalar(select(RecordingSegment).where(
+        RecordingSegment.id == payload.segment_id, RecordingSegment.site_id == site_id
+    ))
+    if segment is None:
+        raise HTTPException(status_code=404, detail="recording_segment_not_found")
+    try:
+        hold = place_hold(db, segment_id=segment.id, actor=user.id, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(db, user, "LEGAL_HOLD_PLACED", "legal_hold", hold.id, {"segment_id": segment.id})
+    db.commit()
+    return {"hold_id": hold.id, "segment_id": segment.id, "active": hold.released_at is None}
+
+
+@router.post("/legal-holds/{hold_id}/release")
+def release_legal_hold(
+    site_id: str,
+    hold_id: str,
+    payload: LegalHoldRelease,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    hold_row = db.scalar(select(RecordingLegalHold).where(
+        RecordingLegalHold.id == hold_id, RecordingLegalHold.site_id == site_id
+    ))
+    if hold_row is None:
+        raise HTTPException(status_code=404, detail="legal_hold_not_found")
+    try:
+        hold = release_hold(db, hold_id=hold_id, actor=user.id, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(db, user, "LEGAL_HOLD_RELEASED", "legal_hold", hold.id,
+           {"segment_id": hold.segment_id})
+    db.commit()
+    return {"hold_id": hold.id, "active": False, "released_by": hold.released_by,
+            "released_at": hold.released_at}
+
+
+@router.get("/users")
+def list_site_users(
+    site_id: str,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    rows = db.scalars(select(SiteUser).where(SiteUser.site_id == site_id).order_by(SiteUser.created_at)).all()
+    return {"site_id": site_id, "users": [{
+        "user_id": u.id, "email": u.email, "display_name": u.display_name,
+        "role": u.role, "revoked": u.revoked, "expires_at": u.expires_at,
+        "created_at": u.created_at,
+    } for u in rows]}
+
+
+@router.post("/users/{target_user_id}/revoke")
+def revoke_site_user(
+    site_id: str,
+    target_user_id: str,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    target = db.scalar(select(SiteUser).where(
+        SiteUser.id == target_user_id, SiteUser.site_id == site_id
+    ).with_for_update())
+    if target is None:
+        raise HTTPException(status_code=404, detail="site_user_not_found")
+    if target.id == user.id:
+        raise HTTPException(status_code=409, detail="cannot_revoke_current_identity")
+    if not target.revoked:
+        target.revoked = True
+        _audit(db, user, "SITE_USER_REVOKED", "site_user", target.id, {"role": target.role})
+        db.commit()
+    return {"user_id": target.id, "revoked": target.revoked}
+
+
+@router.get("/audit")
+def list_site_admin_audit(
+    site_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    before_id: int | None = Query(default=None, ge=1),
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    query = select(SiteAdminAuditEvent).where(SiteAdminAuditEvent.site_id == site_id)
+    if before_id is not None:
+        query = query.where(SiteAdminAuditEvent.id < before_id)
+    rows = db.scalars(query.order_by(SiteAdminAuditEvent.id.desc()).limit(limit)).all()
+    return {"site_id": site_id, "audit_events": [{
+        "id": e.id, "actor_user_id": e.actor_user_id, "actor_role": e.actor_role,
+        "action": e.action, "resource_type": e.resource_type,
+        "resource_id": e.resource_id, "details": e.details, "created_at": e.created_at,
+    } for e in rows], "next_before_id": rows[-1].id if len(rows) == limit else None}
