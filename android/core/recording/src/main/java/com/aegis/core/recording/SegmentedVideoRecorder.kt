@@ -166,7 +166,10 @@ class SegmentedVideoRecorder(
     }
 
     private fun finalizeSegment(file: File) {
-        val duration = (System.currentTimeMillis() - segmentStartedAtMs).coerceAtLeast(0L)
+        // Capture the active segment bounds before the next segment can overwrite the field.
+        val startedAt = segmentStartedAtMs
+        val endedAt = System.currentTimeMillis()
+        val duration = (endedAt - startedAt).coerceAtLeast(0L)
         ioExecutor.execute {
             try {
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -186,10 +189,9 @@ class SegmentedVideoRecorder(
                     file.delete()
                     throw IllegalStateException("unsupported_video_codec:$videoMimeType")
                 }
-                val endedAt = System.currentTimeMillis()
                 val segment = FinalizedSegment(
                     file = file,
-                    startedAtEpochMs = segmentStartedAtMs,
+                    startedAtEpochMs = startedAt,
                     endedAtEpochMs = endedAt,
                     durationMillis = duration,
                     sizeBytes = file.length(),
