@@ -24,6 +24,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.UUID
 
 data class FinalizedSegment(
     val file: File,
@@ -58,6 +59,9 @@ class SegmentedVideoRecorder(
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: androidx.camera.video.Recording? = null
     private var rolloverTask: Runnable? = null
+    private var storageCheckTask: Runnable? = null
+    private var waitingForStorage = false
+    private val storageGuard = RecordingStorageGuard()
     private var segmentStartedAtMs = 0L
     private var segmentSequence = 0L
     private var started = false
@@ -84,6 +88,7 @@ class SegmentedVideoRecorder(
                 bindCamera(provider, capture)
                 videoCapture = capture
                 startNextSegment()
+                scheduleStorageChecks()
             } catch (error: Exception) {
                 reportError("camera_bind_failed: ${error.message ?: error.javaClass.simpleName}")
             }
@@ -106,6 +111,8 @@ class SegmentedVideoRecorder(
         if (!stopping.compareAndSet(false, true)) return
         rolloverTask?.let(mainHandler::removeCallbacks)
         rolloverTask = null
+        storageCheckTask?.let(mainHandler::removeCallbacks)
+        storageCheckTask = null
         val recording = activeRecording
         activeRecording = null
         recording?.stop()
@@ -127,11 +134,20 @@ class SegmentedVideoRecorder(
             return
         }
 
+        val availableBytes = storageGuard.availableBytes(directory)
+        if (!storageGuard.canResume(availableBytes)) {
+            waitingForStorage = true
+            reportError("recording_paused_low_storage available_bytes=$availableBytes")
+            rolloverTask?.let(mainHandler::removeCallbacks)
+            rolloverTask = Runnable { startNextSegment() }.also {
+                mainHandler.postDelayed(it, STORAGE_RETRY_DELAY_MS)
+            }
+            return
+        }
+        waitingForStorage = false
         segmentSequence += 1
-        val file = File(
-            directory,
-            "segment_${System.currentTimeMillis()}_${segmentSequence}.mp4"
-        )
+        val segmentId = UUID.randomUUID().toString()
+        val file = File(directory, "$segmentId.mp4")
         val output = FileOutputOptions.Builder(file).build()
         segmentStartedAtMs = System.currentTimeMillis()
 
@@ -163,6 +179,33 @@ class SegmentedVideoRecorder(
             file.delete()
             reportError("recording_start_failed: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    private fun scheduleStorageChecks() {
+        storageCheckTask?.let(mainHandler::removeCallbacks)
+        val task = object : Runnable {
+            override fun run() {
+                if (stopping.get()) return
+                val directory = File(
+                    appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appContext.filesDir,
+                    "Aegis"
+                )
+                val available = storageGuard.availableBytes(directory)
+                if (activeRecording != null && storageGuard.shouldStop(available)) {
+                    waitingForStorage = true
+                    reportError("recording_stopped_low_storage available_bytes=$available")
+                    activeRecording?.stop()
+                } else if (activeRecording == null && waitingForStorage && storageGuard.canResume(available)) {
+                    rolloverTask?.let(mainHandler::removeCallbacks)
+                    rolloverTask = null
+                    waitingForStorage = false
+                    startNextSegment()
+                }
+                mainHandler.postDelayed(this, STORAGE_CHECK_INTERVAL_MS)
+            }
+        }
+        storageCheckTask = task
+        mainHandler.postDelayed(task, STORAGE_CHECK_INTERVAL_MS)
     }
 
     private fun finalizeSegment(file: File) {
@@ -231,5 +274,7 @@ class SegmentedVideoRecorder(
     private companion object {
         const val BUFFER_SIZE = 64 * 1024
         const val RETRY_DELAY_MS = 5_000L
+        const val STORAGE_CHECK_INTERVAL_MS = 10_000L
+        const val STORAGE_RETRY_DELAY_MS = 30_000L
     }
 }
