@@ -31,3 +31,16 @@ The recording endpoint is intended to be exposed only over HTTPS. The Android cl
 ## Important limitations
 
 This phase provides a first API implementation, not a complete production security boundary. Add rate limiting, enrollment administration and audit, token rotation/revocation endpoints, TLS termination, request-size limits at the reverse proxy, database migrations, structured audit events, and integration tests before exposing the service beyond a trusted site network. Enrollment codes must be generated and delivered securely. Database schema must be applied using Alembic; the API does not auto-create tables.
+
+
+## NAS recording index and event protection
+
+- Alembic revision `0002_recording_index` adds `recording_segments` and `event_recording_segments`; apply it after `0001_edge_core` before running this version.
+- Successful uploads and idempotent retries upsert a database index containing site/device scope, time range, relative path, byte size, SHA-256, codec, status, protection flag, and retention deadline. The JSON sidecar remains a recovery/debug artifact; PostgreSQL is the query index.
+- `GET /api/v1/sites/{site_id}/devices/{device_id}/recordings?limit=100&offset=0` lists only the authenticated device's indexed recordings.
+- `POST /api/v1/events/{event_id}/recordings` accepts `{"segment_ids":["<UUID>"]}`; it verifies event and segment ownership, creates idempotent links, and marks the segments protected.
+- `GET /api/v1/events/{event_id}/recordings` returns the linked segments for an event.
+- `GET /api/v1/storage/retention/preview` lists expired, unprotected, unlinked candidates and their file-existence status. It is preview-only: no endpoint deletes recording files. Event-linked or protected segments are excluded.
+- `AEGIS_RECORDING_RETENTION_DAYS` defaults to 30 days. This creates a retention deadline; it does not itself authorize deletion. Automatic deletion remains disabled pending a separately reviewed retention policy, audit trail, and recovery strategy.
+
+For multi-device site administration, add a site-admin role and scoped authorization before allowing cross-device listing or retention operations. Device tokens can currently query only their own device's recordings.
