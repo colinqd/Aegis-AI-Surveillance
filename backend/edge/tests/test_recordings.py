@@ -75,6 +75,31 @@ def test_recording_upload_is_digest_checked_and_idempotent(tmp_path, monkeypatch
             assert len(files) == 1
             assert files[0].read_bytes() == payload
             assert files[0].with_suffix(".json").is_file()
+            with factory() as db:
+                indexed = db.get(RecordingSegment, segment_id)
+                assert indexed is not None
+                assert indexed.sha256 == hashlib.sha256(payload).hexdigest()
+                event_id = str(uuid4())
+                db.add(Event(
+                    id=event_id, site_id=site_id, device_id=device_id,
+                    idempotency_key=str(uuid4()), event_type="person_detected",
+                    severity="medium", confidence=0.9,
+                    started_at=datetime.fromtimestamp(1790000000, tz=timezone.utc),
+                    ended_at=datetime.fromtimestamp(1790000045, tz=timezone.utc),
+                    metadata_json={},
+                ))
+                db.commit()
+            linked = client.post(
+                "/api/v1/events/" + event_id + "/recordings",
+                json={"segment_ids": [segment_id]},
+                headers={"Authorization": "Bearer test-device-token", "X-Device-ID": device_id},
+            )
+            assert linked.status_code == 200
+            assert linked.json()["protected"] is True
+            with factory() as db:
+                indexed = db.get(RecordingSegment, segment_id)
+                assert indexed.protected is True
+                assert indexed.status == "PROTECTED"
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
