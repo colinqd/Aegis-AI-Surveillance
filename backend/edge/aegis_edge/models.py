@@ -33,6 +33,7 @@ class Device(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("device_code", name="uq_devices_device_code"),)
 
 
 class DeviceHeartbeat(Base):
