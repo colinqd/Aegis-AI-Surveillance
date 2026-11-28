@@ -157,10 +157,12 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int) -
         ~linked,
     ).order_by(RecordingSegment.retention_until)).all()
     moved = 0
-    for segment in candidates:
-        # Recheck link/protection immediately before marking deletion intent.
-        db.refresh(segment)
-        if segment.protected or segment.status != "READY":
+    for candidate in candidates:
+        # Serialize against event-link requests; the API also locks these rows.
+        segment = db.scalar(select(RecordingSegment).where(
+            RecordingSegment.id == candidate.id
+        ).with_for_update())
+        if segment is None or segment.protected or segment.status != "READY":
             continue
         has_link = db.scalar(select(exists().where(
             EventRecordingSegment.segment_id == segment.id
