@@ -26,7 +26,7 @@ class CameraMonitorService : LifecycleService() {
             this,
             NOTIFICATION_ID,
             notification,
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         )
     }
 
