@@ -60,6 +60,7 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
                 .url(endpoint)
                 .put(file.asRequestBody("video/mp4".toMediaType()))
                 .header("Authorization", "Bearer ${config.bearerToken}")
+                .header("X-Device-ID", config.deviceId)
                 .header("Idempotency-Key", job.segmentId)
                 .header("X-Content-SHA256", segment.sha256)
                 .header("X-Recording-Started-At", segment.startedAtEpochMs.toString())
