@@ -183,6 +183,8 @@ def _upsert_recording_index(
     else:
         if segment.site_id != site_id or segment.device_id != device_id or segment.sha256 != digest:
             raise HTTPException(status_code=409, detail="recording_index_conflict")
+        if segment.status in {"DELETE_PENDING", "TRASHED", "DELETED", "MISSING"}:
+            raise HTTPException(status_code=409, detail="recording_segment_not_available")
         segment.relative_path = relative_path
         segment.size_bytes = size_bytes
         segment.status = "PROTECTED" if segment.protected else "READY"
@@ -232,10 +234,12 @@ def link_event_recordings(
         RecordingSegment.id.in_(payload.segment_ids),
         RecordingSegment.device_id == device.id,
         RecordingSegment.site_id == device.site_id,
-    )).all()
+    ).with_for_update()).all()
     if len(segments) != len(payload.segment_ids):
         raise HTTPException(status_code=404, detail="recording_segment_not_found")
     for segment in segments:
+        if segment.status not in {"READY", "PROTECTED"}:
+            raise HTTPException(status_code=409, detail="recording_segment_not_available_for_protection")
         if db.get(EventRecordingSegment, {"event_id": event_id, "segment_id": segment.id}) is None:
             db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
         segment.protected = True
