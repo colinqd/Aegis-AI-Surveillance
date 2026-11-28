@@ -108,5 +108,7 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
         private const val BATCH_SIZE = 8
         private const val MAX_ATTEMPTS = 12
         private const val UPLOAD_LEASE_MS = 10L * 60L * 1000L
+        private const val BASE_RETRY_DELAY_MS = 30_000L
+        private const val MAX_RETRY_DELAY_MS = 6L * 60L * 60L * 1000L
     }
 }
