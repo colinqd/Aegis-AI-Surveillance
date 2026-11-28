@@ -136,7 +136,12 @@ def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int,
         ~_active_legal_hold_exists(),
     ).order_by(RecordingSegment.trashed_at).limit(limit)).all()
     purged = 0
-    for segment in trashed:
+    for candidate in trashed:
+        segment = db.scalar(select(RecordingSegment).where(
+            RecordingSegment.id == candidate.id
+        ).with_for_update())
+        if segment is None or segment.status != "TRASHED" or segment.protected:
+            continue
         if db.scalar(select(exists().where(
             RecordingLegalHold.segment_id == segment.id,
             RecordingLegalHold.released_at.is_(None),
@@ -177,7 +182,8 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, l
         segment = db.scalar(select(RecordingSegment).where(
             RecordingSegment.id == candidate.id
         ).with_for_update())
-        if segment is None or segment.protected or segment.status != "READY":
+        if (segment is None or segment.protected or segment.status != "READY"
+                or segment.retention_until is None or segment.retention_until > now):
             continue
         has_hold = db.scalar(select(exists().where(
             RecordingLegalHold.segment_id == segment.id,
