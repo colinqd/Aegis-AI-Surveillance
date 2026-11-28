@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 import time
 import uuid
 from datetime import datetime, timezone
@@ -60,6 +61,9 @@ async def upload_recording(
         / started.strftime("%Y") / started.strftime("%m") / started.strftime("%d")
     )
     directory.mkdir(parents=True, exist_ok=True)
+    minimum_free = getattr(settings, "min_recordings_free_bytes", 0)
+    if shutil.disk_usage(directory).free < minimum_free:
+        raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
     target = directory / f"{segment_id}.mp4"
     metadata_target = directory / f"{segment_id}.json"
     lock_path = directory / f".{segment_id}.lock"
