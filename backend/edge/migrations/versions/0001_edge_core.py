@@ -33,6 +33,7 @@ def upgrade():
         sa.Column("revoked", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("last_seen_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.UniqueConstraint("device_code", name="uq_devices_device_code"),
     )
     op.create_index("ix_devices_site_id", "devices", ["site_id"])
     op.create_table(
