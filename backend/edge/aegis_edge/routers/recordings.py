@@ -20,7 +20,8 @@ from aegis_edge.models import (
     Device, Event, EventRecordingSegment, RecordingSegment, StorageQuotaReservation,
 )
 from aegis_edge.security import authenticate_device
-from aegis_edge.routers.storage import ensure_recordings_storage_ready\nfrom aegis_edge.storage_reservations import adjust_reservation, release_reservation, renew_reservation, reserve_quota
+from aegis_edge.routers.storage import ensure_recordings_storage_ready
+from aegis_edge.storage_reservations import adjust_reservation, release_reservation, renew_reservation, reserve_quota
 
 router = APIRouter(
     prefix="/api/v1/sites/{site_id}/devices/{device_id}/recordings",
@@ -102,10 +103,11 @@ async def upload_recording(
         if target.is_file():
             existing_digest = await _sha256_file(target)
             if hmac.compare_digest(existing_digest, content_sha256.lower()):
+                quota_reserved = reserve_quota(db, site_id, device_id, segment_id, target.stat().st_size)
                 _upsert_recording_index(
                     db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
                     str(target.relative_to(Path(settings.recordings_dir))), target.stat().st_size,
-                    existing_digest, codec,
+                    existing_digest, codec, reservation_id=segment_id if quota_reserved else None,
                 )
                 return {"stored": True, "duplicate": True, "segment_id": segment_id}
             raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
@@ -124,15 +126,21 @@ async def upload_recording(
         if free_bytes - expected_bytes < minimum_free:
             raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
 
-        quota_reserved = reserve_quota(db, site_id, device_id, segment_id, max(1, expected_bytes))\n\n        digest = hashlib.sha256()
+        quota_reserved = reserve_quota(db, site_id, device_id, segment_id, max(1, expected_bytes))
+
+        digest = hashlib.sha256()
         byte_count = 0
+        last_reservation_renewal = time.monotonic()
         async with aiofiles.open(temporary, "wb") as output:
             async for chunk in request.stream():
                 byte_count += len(chunk)
                 if byte_count > settings.max_recording_bytes:
                     raise HTTPException(status_code=413, detail="recording_too_large")
                 digest.update(chunk)
-                await output.write(chunk)\n                if quota_reserved and time.monotonic() - last_reservation_renewal >= 60:\n                    renew_reservation(db, segment_id)\n                    last_reservation_renewal = time.monotonic()
+                await output.write(chunk)
+                if quota_reserved and time.monotonic() - last_reservation_renewal >= 60:
+                    renew_reservation(db, segment_id)
+                    last_reservation_renewal = time.monotonic()
 
         if byte_count == 0:
             raise HTTPException(status_code=400, detail="empty_recording")
@@ -140,7 +148,10 @@ async def upload_recording(
         if not hmac.compare_digest(actual_digest, content_sha256.lower()):
             raise HTTPException(status_code=422, detail="recording_digest_mismatch")
 
-        if quota_reserved:\n            adjust_reservation(db, site_id, device_id, segment_id, byte_count)\n\n        metadata = {
+        if quota_reserved:
+            adjust_reservation(db, site_id, device_id, segment_id, byte_count)
+
+        metadata = {
             "segment_id": segment_id,
             "site_id": site_id,
             "device_id": device_id,
@@ -159,11 +170,14 @@ async def upload_recording(
         _upsert_recording_index(
             db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
             str(target.relative_to(Path(settings.recordings_dir))), byte_count, actual_digest, codec,
+            reservation_id=segment_id if quota_reserved else None,
         )
         return {"stored": True, "duplicate": False, "segment_id": segment_id, "size_bytes": byte_count}
     finally:
         temporary.unlink(missing_ok=True)
         metadata_tmp.unlink(missing_ok=True)
+        if 'quota_reserved' in locals() and quota_reserved:
+            release_reservation(db, segment_id)
         lock_path.unlink(missing_ok=True)
 
 
@@ -180,7 +194,7 @@ LOCK_STALE_SECONDS = 15 * 60
 def _upsert_recording_index(
     db: Session, segment_id: str, site_id: str, device_id: str,
     started_at: datetime, ended_at: datetime, relative_path: str,
-    size_bytes: int, digest: str, codec: str,
+    size_bytes: int, digest: str, codec: str, reservation_id: str | None = None,
 ) -> None:
     segment = db.get(RecordingSegment, segment_id)
     if segment is None:
