@@ -19,6 +19,7 @@ dependencies {
     implementation("androidx.camera:camera-video:1.4.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.room:room-ktx:2.6.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation(project(":core:database"))
     testImplementation("junit:junit:4.13.2")
 }
