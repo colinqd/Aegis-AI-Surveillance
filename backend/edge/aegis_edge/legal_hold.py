@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-from uuid import UUID
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
