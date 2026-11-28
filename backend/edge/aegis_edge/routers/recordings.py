@@ -5,7 +5,7 @@ import os
 import shutil
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import aiofiles
@@ -177,6 +177,7 @@ def _upsert_recording_index(
             id=segment_id, site_id=site_id, device_id=device_id,
             started_at=started_at, ended_at=ended_at, relative_path=relative_path,
             size_bytes=size_bytes, sha256=digest, codec=codec, status="READY",
+            retention_until=started_at + timedelta(days=getattr(get_settings(), "recording_retention_days", 30)),
         )
         db.add(segment)
     else:
@@ -191,11 +192,6 @@ def _upsert_recording_index(
 class EventRecordingLinkRequest(BaseModel):
     segment_ids: list[str] = Field(min_length=1, max_length=200)
 
-
-@router.post("/../../events/{event_id}/recordings", include_in_schema=False)
-def _reserved_event_recording_route():
-    # The event-link endpoint is registered below with an absolute router path.
-    raise HTTPException(status_code=404, detail="not_found")
 
 
 event_recording_router = APIRouter(prefix="/api/v1/events", tags=["recordings"])
