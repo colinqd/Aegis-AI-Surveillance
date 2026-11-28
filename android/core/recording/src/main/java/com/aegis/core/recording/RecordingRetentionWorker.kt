@@ -8,10 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/**
- * Enforces a soft local quota. Event-pinned and actively retrying uploads are never deleted.
- * Segments waiting for NAS configuration expire after the configured local-retention window.
- */
+/** Enforces a soft local quota without deleting pinned or undelivered recordings. */
 class RecordingRetentionWorker(
     appContext: Context,
     params: WorkerParameters
@@ -28,7 +25,7 @@ class RecordingRetentionWorker(
         while (deletedCount < MAX_DELETIONS_PER_RUN) {
             val overQuota = totalBytes > MAX_STORAGE_BYTES
             val candidates = segmentDao.deletionCandidates(
-                waitingConfigExpiryEpochMs = if (overQuota) Long.MAX_VALUE else expiry,
+                waitingConfigExpiryEpochMs = expiry,
                 forceOldest = overQuota,
                 limit = BATCH_SIZE
             )
@@ -36,17 +33,20 @@ class RecordingRetentionWorker(
 
             var madeProgress = false
             for (segment in candidates) {
+                // Atomically reserve the row so an event pin or upload cannot race deletion.
+                if (segmentDao.claimForDeletion(segment.segmentId) == 0) continue
                 val file = File(segment.localPath)
-                if (file.exists() && !file.delete()) continue
-
-                val removed = segmentDao.deleteIfUnpinned(segment.segmentId)
-                if (removed > 0) {
+                if (file.exists() && !file.delete()) {
+                    segmentDao.recoverDeletionClaims()
+                    continue
+                }
+                if (segmentDao.deleteClaimed(segment.segmentId) > 0) {
                     uploadDao.deleteForSegment(segment.segmentId)
                     totalBytes = (totalBytes - segment.sizeBytes).coerceAtLeast(0L)
                     deletedCount++
                     madeProgress = true
-                    if (deletedCount >= MAX_DELETIONS_PER_RUN) break
                 }
+                if (deletedCount >= MAX_DELETIONS_PER_RUN) break
             }
             if (!madeProgress) break
         }
