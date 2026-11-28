@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
@@ -15,15 +16,21 @@ router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
 # Central receives only this explicit allowlist. Local metadata/evidence never enters the outbox.
 CENTRAL_SUMMARY_KEYS = {"summary", "zone", "object_class", "duration_seconds"}
-FORBIDDEN_CENTRAL_KEYS = {
-    "face", "face_image", "face_embedding", "embedding", "person_name",
-    "recording_path", "evidence_path", "image_path", "video_path",
-}
 
 
 def central_payload(event: Event) -> dict:
     metadata = event.metadata_json or {}
-    safe_summary = {k: metadata[k] for k in CENTRAL_SUMMARY_KEYS if k in metadata}
+    safe_summary: dict = {}
+    # Never copy arbitrary nested values to Central: a summary field could
+    # otherwise carry a path, biometric value, or other sensitive data.
+    if isinstance(metadata.get("summary"), str):
+        safe_summary["summary"] = metadata["summary"][:240]
+    for key in ("zone", "object_class"):
+        if isinstance(metadata.get(key), str):
+            safe_summary[key] = metadata[key][:64]
+    duration = metadata.get("duration_seconds")
+    if isinstance(duration, (int, float)) and not isinstance(duration, bool) and math.isfinite(duration):
+        safe_summary["duration_seconds"] = max(0, min(float(duration), 86400))
     return {
         "event_id": event.id,
         "site_id": event.site_id,
