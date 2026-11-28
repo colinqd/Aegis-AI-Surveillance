@@ -218,3 +218,31 @@ class RecordingLegalHold(Base):
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     released_by: Mapped[str | None] = mapped_column(String(128))
     release_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class SiteUser(Base):
+    __tablename__ = "site_users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("site_id", "email", name="uq_site_users_site_email"),)
+
+
+class SiteAdminAuditEvent(Base):
+    __tablename__ = "site_admin_audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    actor_user_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    actor_role: Mapped[str] = mapped_column(String(24), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(36))
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
