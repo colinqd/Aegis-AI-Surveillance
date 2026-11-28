@@ -50,3 +50,6 @@ The current branch contains source code and CI workflows. Edge API CI passed for
 ## INIT-018 validation notes
 
 Per-site quotas are opt-in and are not retroactively assigned to sites. The capacity endpoint reports indexed site usage separately from physical NAS volume usage. Upload admission uses the site policy row lock and a conservative indexed-byte sum; filesystem reconciliation and multi-process load testing remain required before treating quotas as a strict accounting boundary.
+
+- [x] INIT-019 durable upload quota reservations, PostgreSQL per-site serialized admission, lease renewal, actual-byte reconciliation, atomic index/reservation commit, failure release, expiry reclamation, and reserved-capacity reporting.
+- [ ] PostgreSQL multi-process contention tests, NAS throughput/interrupt testing, and reservation reconciliation soak tests remain outstanding.

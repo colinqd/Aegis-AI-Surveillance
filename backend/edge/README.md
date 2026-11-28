@@ -93,3 +93,8 @@ Apply Alembic revision `0005_site_storage_policy` before configuring quotas. A s
 - Quota checks serialize on the site policy row where the database supports row locks. Deployments should still monitor upload concurrency and reconcile indexed usage against actual filesystem usage; quota enforcement is based on indexed metadata, not a filesystem scan.
 
 Thresholds are alerts only; this change does not automatically delete or shorten retention. Keep event-protected recordings and the NAS free-space reserve as independent safeguards.
+
+
+## Upload quota reservations (INIT-019)
+
+Apply Alembic revision `0006_storage_quota_reservations` after INIT-018. Uploads create a durable, segment-idempotent reservation before reading the body. PostgreSQL serializes admission decisions on the site's policy row and counts indexed bytes plus unexpired ACTIVE reservations. Reservations use a two-hour lease renewed every 60 seconds while streaming. Actual bytes are reconciled before file promotion; recording-index upsert and reservation COMMITTED state share one database transaction. Failed requests release ACTIVE reservations; process crashes are recovered by lease expiry. `GET /api/v1/storage` reports active reserved bytes and effective quota usage. Missing Content-Length conservatively reserves the configured maximum; clients should send Content-Length. SQLite does not provide PostgreSQL row-lock semantics, so production concurrency tests must run against PostgreSQL.

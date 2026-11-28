@@ -11,16 +11,16 @@ from pathlib import Path
 import aiofiles
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
 from aegis_edge.models import (
-    Device, Event, EventRecordingSegment, RecordingSegment, SiteStoragePolicy,
+    Device, Event, EventRecordingSegment, RecordingSegment, StorageQuotaReservation,
 )
 from aegis_edge.security import authenticate_device
-from aegis_edge.routers.storage import ensure_recordings_storage_ready
+from aegis_edge.routers.storage import ensure_recordings_storage_ready\nfrom aegis_edge.storage_reservations import adjust_reservation, release_reservation, renew_reservation, reserve_quota
 
 router = APIRouter(
     prefix="/api/v1/sites/{site_id}/devices/{device_id}/recordings",
@@ -124,33 +124,7 @@ async def upload_recording(
         if free_bytes - expected_bytes < minimum_free:
             raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
 
-        # Serialize quota checks for sites with an explicitly provisioned policy.
-        policy = db.scalar(
-            select(SiteStoragePolicy).where(
-                SiteStoragePolicy.site_id == site_id
-            ).with_for_update()
-        )
-        if policy is not None and policy.enabled:
-            quota_used = int(db.scalar(
-                select(func.coalesce(func.sum(RecordingSegment.size_bytes), 0)).where(
-                    RecordingSegment.site_id == site_id,
-                    RecordingSegment.status.in_((
-                        "READY", "PROTECTED", "DELETE_PENDING", "TRASHED", "MISSING"
-                    )),
-                )
-            ) or 0)
-            if quota_used + expected_bytes > policy.quota_bytes:
-                raise HTTPException(
-                    status_code=507,
-                    detail={
-                        "code": "site_storage_quota_exceeded",
-                        "quota_bytes": policy.quota_bytes,
-                        "used_bytes": quota_used,
-                        "requested_bytes": expected_bytes,
-                    },
-                )
-
-        digest = hashlib.sha256()
+        quota_reserved = reserve_quota(db, site_id, device_id, segment_id, max(1, expected_bytes))\n\n        digest = hashlib.sha256()
         byte_count = 0
         async with aiofiles.open(temporary, "wb") as output:
             async for chunk in request.stream():
@@ -158,7 +132,7 @@ async def upload_recording(
                 if byte_count > settings.max_recording_bytes:
                     raise HTTPException(status_code=413, detail="recording_too_large")
                 digest.update(chunk)
-                await output.write(chunk)
+                await output.write(chunk)\n                if quota_reserved and time.monotonic() - last_reservation_renewal >= 60:\n                    renew_reservation(db, segment_id)\n                    last_reservation_renewal = time.monotonic()
 
         if byte_count == 0:
             raise HTTPException(status_code=400, detail="empty_recording")
@@ -166,7 +140,7 @@ async def upload_recording(
         if not hmac.compare_digest(actual_digest, content_sha256.lower()):
             raise HTTPException(status_code=422, detail="recording_digest_mismatch")
 
-        metadata = {
+        if quota_reserved:\n            adjust_reservation(db, site_id, device_id, segment_id, byte_count)\n\n        metadata = {
             "segment_id": segment_id,
             "site_id": site_id,
             "device_id": device_id,
@@ -225,6 +199,16 @@ def _upsert_recording_index(
         segment.relative_path = relative_path
         segment.size_bytes = size_bytes
         segment.status = "PROTECTED" if segment.protected else "READY"
+    if reservation_id is not None:
+        reservation = db.get(StorageQuotaReservation, reservation_id)
+        if reservation is None or reservation.status != "ACTIVE":
+            db.rollback()
+            raise HTTPException(status_code=409, detail="quota_reservation_not_active")
+        reservation.status = "COMMITTED"
+        reservation.actual_bytes = size_bytes
+        reservation.reserved_bytes = size_bytes
+        reservation.committed_at = datetime.now(timezone.utc)
+        reservation.updated_at = reservation.committed_at
     db.commit()
 
 

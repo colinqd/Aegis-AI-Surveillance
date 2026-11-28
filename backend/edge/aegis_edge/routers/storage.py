@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
 from aegis_edge.models import (
-    Device, EventRecordingSegment, RecordingSegment, SiteStoragePolicy,
+    Device, EventRecordingSegment, RecordingSegment, SiteStoragePolicy, StorageQuotaReservation,
 )
 from aegis_edge.security import authenticate_device
 
@@ -38,7 +38,7 @@ def site_storage_usage(db: Session, site_id: str) -> int:
     return int(value or 0)
 
 
-def quota_state(used_bytes: int, policy: SiteStoragePolicy | None) -> dict:
+def quota_state(used_bytes: int, policy: SiteStoragePolicy | None, reserved_bytes: int = 0) -> dict:
     if policy is None or not policy.enabled:
         return {
             "configured": policy is not None,
@@ -51,8 +51,8 @@ def quota_state(used_bytes: int, policy: SiteStoragePolicy | None) -> dict:
             "accepting_recordings": True,
         }
     quota = policy.quota_bytes
-    percent = (used_bytes * 100.0 / quota) if quota else 100.0
-    if used_bytes >= quota:
+    effective_used = used_bytes + reserved_bytes\n    percent = (effective_used * 100.0 / quota) if quota else 100.0
+    if effective_used >= quota:
         status = "exhausted"
     elif percent >= policy.critical_percent:
         status = "critical"
@@ -85,7 +85,10 @@ def storage_status(
     usage = shutil.disk_usage(settings.recordings_dir)
     minimum_free = settings.min_recordings_free_bytes
     policy = db.get(SiteStoragePolicy, device.site_id)
-    quota = quota_state(site_storage_usage(db, device.site_id), policy)
+    reserved = int(db.scalar(select(func.coalesce(func.sum(StorageQuotaReservation.reserved_bytes), 0)).where(
+        StorageQuotaReservation.site_id == device.site_id, StorageQuotaReservation.status == "ACTIVE",
+        StorageQuotaReservation.expires_at > datetime.now(timezone.utc))) or 0)
+    quota = quota_state(site_storage_usage(db, device.site_id), policy, reserved)
     volume_accepting = usage.free >= minimum_free
     return {
         "site_id": device.site_id,
