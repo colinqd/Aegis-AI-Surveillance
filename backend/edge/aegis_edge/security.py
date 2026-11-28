@@ -60,7 +60,10 @@ def authenticate_site_user(
     token = authorization.removeprefix("Bearer ").strip()
     user = db.get(SiteUser, x_site_user_id)
     now = datetime.now(timezone.utc)
-    if (user is None or user.revoked or user.expires_at <= now
+    expires_at = user.expires_at if user is not None else now
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if (user is None or user.revoked or expires_at <= now
             or not verify_digest(token, user.token_hash)):
         raise HTTPException(status_code=401, detail="invalid_site_user_credentials")
     return user
