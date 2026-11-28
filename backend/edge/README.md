@@ -98,3 +98,16 @@ Thresholds are alerts only; this change does not automatically delete or shorten
 ## Upload quota reservations (INIT-019)
 
 Apply Alembic revision `0006_storage_quota_reservations` after INIT-018. Uploads create a durable, segment-idempotent reservation before reading the body. PostgreSQL serializes admission decisions on the site's policy row and counts indexed bytes plus unexpired ACTIVE reservations. Reservations use a two-hour lease renewed every 60 seconds while streaming. Actual bytes are reconciled before file promotion; recording-index upsert and reservation COMMITTED state share one database transaction. Failed requests release ACTIVE reservations; process crashes are recovered by lease expiry. `GET /api/v1/storage` reports active reserved bytes and effective quota usage. Missing Content-Length conservatively reserves the configured maximum; clients should send Content-Length. SQLite does not provide PostgreSQL row-lock semantics, so production concurrency tests must run against PostgreSQL.
+
+
+## Event-aware retention and legal holds (INIT-020)
+
+Apply Alembic revision `0007_event_retention_legal_holds` after INIT-019.
+
+- Configure a site rule with `python -m aegis_edge.retention_policy --site-id <SITE_UUID> --event-type <EVENT_TYPE_OR_*> --severity <info|low|medium|high|critical> --retention-days <DAYS> --actor <OPERATOR_ID>`. Exact event type + severity wins; `*` + severity is the fallback; otherwise the existing `AEGIS_RECORDING_RETENTION_DAYS` setting applies. Range: 1–3650 days. Every change is audited.
+- Linking an event to a recording extends `retention_until` to at least event start + the resolved policy. An event association is not an indefinite legal hold.
+- Place a legal hold: `python -m aegis_edge.legal_hold place --segment-id <SEGMENT_UUID> --actor <OPERATOR_ID> --reason "<REASON>"`.
+- Release a legal hold: `python -m aegis_edge.legal_hold release --hold-id <HOLD_UUID> --actor <OPERATOR_ID> --reason "<RELEASE_REASON>"`. Release reason is mandatory. Both actions append retention audit records. Multiple active holds are supported; an already-active hold is returned idempotently.
+- Active legal holds are excluded from retention preview, READY-to-trash transition, and TRASHED purge. Existing manual `protected=true` records remain protected independently.
+- Legacy event-linked segments created before INIT-020 remain protected if they were previously marked `protected=true`; this is intentionally conservative and requires an explicit reviewed migration/release process. No existing hold is silently removed.
+- Policy changes affect future event-to-recording associations; they do not shorten deadlines already assigned to existing recordings. Automatic deletion remains disabled unless the existing two-key operator gate is explicitly enabled.
