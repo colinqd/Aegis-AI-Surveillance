@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from aegis_edge.main import app
 from aegis_edge.db import Base, get_db
 from aegis_edge.models import Event, RecordingSegment, EventRecordingSegment
-from aegis_edge.routers import recordings
+from aegis_edge.routers import recordings, storage
 from aegis_edge.security import authenticate_device
 
 
@@ -152,3 +152,40 @@ def test_recording_upload_returns_507_when_nas_reserve_is_exhausted(tmp_path, mo
             assert not list(tmp_path.rglob(f"{segment_id}.mp4"))
     finally:
         app.dependency_overrides.clear()
+
+
+def test_retention_preview_excludes_event_protected_recordings(tmp_path, monkeypatch):
+    site_id, device_id = str(uuid4()), str(uuid4())
+    expired = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(storage, "get_settings", lambda: SimpleNamespace(
+        recordings_dir=str(tmp_path), recordings_mount_path=str(tmp_path),
+        require_recordings_mount=False,
+    ))
+    engine, factory = _install_test_database()
+    app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(id=device_id, site_id=site_id)
+    try:
+        with factory() as db:
+            db.add_all([
+                RecordingSegment(id=str(uuid4()), site_id=site_id, device_id=device_id,
+                    started_at=expired, ended_at=expired, relative_path="candidate.mp4",
+                    size_bytes=100, sha256="a" * 64, codec="video/avc", status="READY",
+                    protected=False, retention_until=expired),
+                RecordingSegment(id=str(uuid4()), site_id=site_id, device_id=device_id,
+                    started_at=expired, ended_at=expired, relative_path="protected.mp4",
+                    size_bytes=200, sha256="b" * 64, codec="video/avc", status="PROTECTED",
+                    protected=True, retention_until=expired),
+            ])
+            db.commit()
+        with TestClient(app) as client:
+            response = client.get("/api/v1/storage/retention/preview", headers={
+                "Authorization": "Bearer test-device-token", "X-Device-ID": device_id,
+            })
+        assert response.status_code == 200
+        data = response.json()
+        assert data["mode"] == "preview_only"
+        assert data["automatic_deletion_enabled"] is False
+        assert data["candidate_count"] == 1
+        assert data["candidates"][0]["size_bytes"] == 100
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
