@@ -13,7 +13,7 @@ import com.aegis.core.database.RecordingUploadJob
  */
 class RecordingSegmentStore(private val database: AegisDatabase) {
     suspend fun recordFinalized(segment: FinalizedSegment) {
-        val segmentId = segment.file.name
+        val segmentId = segment.file.nameWithoutExtension
         database.withTransaction {
             database.recordingSegmentDao().insertIfAbsent(
                 RecordingSegment(
