@@ -16,7 +16,7 @@ object AegisDatabaseProvider {
                 AegisDatabase::class.java,
                 "aegis-local.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
                 .also { instance = it }
         }
@@ -64,6 +64,27 @@ object AegisDatabaseProvider {
                 """.trimIndent()
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_event_segments_segmentId ON recording_event_segments(segmentId)")
+        }
+    }
+
+    private val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS recording_upload_jobs (
+                    segmentId TEXT NOT NULL PRIMARY KEY,
+                    state TEXT NOT NULL,
+                    attemptCount INTEGER NOT NULL,
+                    nextAttemptAtEpochMs INTEGER NOT NULL,
+                    lastError TEXT,
+                    remotePath TEXT,
+                    createdAtEpochMs INTEGER NOT NULL,
+                    uploadedAtEpochMs INTEGER
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_upload_jobs_state_createdAtEpochMs ON recording_upload_jobs(state, createdAtEpochMs)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_upload_jobs_nextAttemptAtEpochMs ON recording_upload_jobs(nextAttemptAtEpochMs)")
         }
     }
 }
