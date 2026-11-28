@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     max_recording_bytes: int = 536870912
     min_recordings_free_bytes: int = 5368709120
     recording_retention_days: int = 30
+    recording_deletion_enabled: bool = False
+    recording_trash_grace_days: int = 7
 
     @field_validator("token_pepper")
     @classmethod
