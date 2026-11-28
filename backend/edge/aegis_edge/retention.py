@@ -36,6 +36,14 @@ def _audit(db: Session, segment: RecordingSegment, action: str,
     ))
 
 
+def _is_after(value: datetime, reference: datetime) -> bool:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    return value > reference
+
+
 def _active_legal_hold_exists():
     return exists(select(RecordingLegalHold.id).where(
         RecordingLegalHold.segment_id == RecordingSegment.id,
@@ -183,7 +191,7 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, l
             RecordingSegment.id == candidate.id
         ).with_for_update())
         if (segment is None or segment.protected or segment.status != "READY"
-                or segment.retention_until is None or segment.retention_until > now):
+                or segment.retention_until is None or _is_after(segment.retention_until, now)):
             continue
         has_hold = db.scalar(select(exists().where(
             RecordingLegalHold.segment_id == segment.id,
