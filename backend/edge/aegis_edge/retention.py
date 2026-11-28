@@ -119,14 +119,14 @@ def recover_pending(db: Session, root: Path, now: datetime) -> int:
     return recovered
 
 
-def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int) -> int:
+def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int, limit: int = 2000) -> int:
     cutoff = now - timedelta(days=grace_days)
     trashed = db.scalars(select(RecordingSegment).where(
         RecordingSegment.status == "TRASHED",
         RecordingSegment.trashed_at.is_not(None),
         RecordingSegment.trashed_at <= cutoff,
         RecordingSegment.protected.is_(False),
-    )).all()
+    ).order_by(RecordingSegment.trashed_at).limit(limit)).all()
     purged = 0
     for segment in trashed:
         linked = db.scalar(select(exists().where(
@@ -145,7 +145,7 @@ def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int)
     return purged
 
 
-def execute_retention(db: Session, root: Path, now: datetime, grace_days: int) -> dict:
+def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, limit: int = 2000) -> dict:
     recovered = recover_pending(db, root, now)
     linked = exists(select(EventRecordingSegment.event_id).where(
         EventRecordingSegment.segment_id == RecordingSegment.id
@@ -156,7 +156,7 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int) -
         RecordingSegment.retention_until.is_not(None),
         RecordingSegment.retention_until <= now,
         ~linked,
-    ).order_by(RecordingSegment.retention_until)).all()
+    ).order_by(RecordingSegment.retention_until).limit(limit)).all()
     moved = 0
     for candidate in candidates:
         # Serialize against event-link requests; the API also locks these rows.
@@ -172,7 +172,7 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int) -
             continue
         _move_to_trash(db, segment, root, now)
         moved += 1
-    purged = purge_expired_trash(db, root, now, grace_days)
+    purged = purge_expired_trash(db, root, now, grace_days, limit)
     return {"recovered": recovered, "moved_to_trash": moved, "purged": purged}
 
 
@@ -182,6 +182,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=2000)
     args = parser.parse_args()
     settings = get_settings()
+    if not 1 <= args.limit <= 10000:
+        raise SystemExit("--limit must be between 1 and 10000")
     root = Path(settings.recordings_dir)
     if not root.is_dir():
         raise SystemExit(f"recordings directory unavailable: {root}")
@@ -192,7 +194,7 @@ def main() -> None:
             return
         if not settings.recording_deletion_enabled:
             raise SystemExit("refusing deletion: set AEGIS_RECORDING_DELETION_ENABLED=true explicitly")
-        result = execute_retention(db, root, now, settings.recording_trash_grace_days)
+        result = execute_retention(db, root, now, settings.recording_trash_grace_days, args.limit)
         print(json.dumps({"mode": "executed", **result}, indent=2))
 
 
