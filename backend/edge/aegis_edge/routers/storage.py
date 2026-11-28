@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
 from aegis_edge.models import (
-    Device, EventRecordingSegment, RecordingSegment, SiteStoragePolicy, StorageQuotaReservation,
+    Device, RecordingLegalHold, RecordingSegment, SiteStoragePolicy, StorageQuotaReservation,
 )
 from aegis_edge.security import authenticate_device
 
@@ -119,9 +119,10 @@ def retention_preview(
     settings = get_settings()
     ensure_recordings_storage_ready(settings)
     now = datetime.now(timezone.utc)
-    linked_to_event = exists(
-        select(EventRecordingSegment.event_id).where(
-            EventRecordingSegment.segment_id == RecordingSegment.id
+    active_legal_hold = exists(
+        select(RecordingLegalHold.id).where(
+            RecordingLegalHold.segment_id == RecordingSegment.id,
+            RecordingLegalHold.released_at.is_(None),
         )
     )
     candidates = db.scalars(
@@ -132,7 +133,7 @@ def retention_preview(
             RecordingSegment.protected.is_(False),
             RecordingSegment.retention_until.is_not(None),
             RecordingSegment.retention_until <= now,
-            ~linked_to_event,
+            ~active_legal_hold,
         ).order_by(RecordingSegment.retention_until).limit(limit)
     ).all()
     root = Path(settings.recordings_dir)
