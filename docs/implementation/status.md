@@ -36,9 +36,10 @@
 
 ## Validation status
 
-The current branch contains source code and CI workflows. The Android and Edge workflow runs for the previous head passed; all workflows must be rechecked against the new head before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
+The current branch contains source code and CI workflows. Android and Edge workflows passed for commit 6bd63d7; the retention lifecycle changes are newer and require fresh CI before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
 
 - [x] NAS PostgreSQL recording index with Alembic revision 0002, idempotent upload upsert, per-device recording listing, and JSON sidecar retained as filesystem metadata.
 - [x] NAS event-to-recording association API; event-linked segments become protected and are excluded from retention candidates.
 - [x] NAS retention preview API with expiry deadlines, disk-file existence checks, and explicit preview-only/no-delete behavior.
-- [ ] Automatic NAS deletion, per-site quota enforcement, audit log, and restore workflow remain disabled until retention policy review.
+- [x] NAS retention operator workflow: preview-only default, explicit deletion enable flag, DELETE_PENDING -> same-volume .trash rename -> grace-period purge, crash recovery, path traversal protection, and action audit records.
+- [ ] Per-site hard quota enforcement, site-admin retention controls, and a tested end-to-end restore runbook remain outstanding.
