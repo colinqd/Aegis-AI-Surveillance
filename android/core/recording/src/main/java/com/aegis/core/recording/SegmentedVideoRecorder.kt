@@ -27,8 +27,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class FinalizedSegment(
     val file: File,
+    val startedAtEpochMs: Long,
+    val endedAtEpochMs: Long,
     val durationMillis: Long,
-    val sizeBytes: Long,
+    val sizeBytes:
     val sha256: String,
     val videoMimeType: String
 )
@@ -184,8 +186,11 @@ class SegmentedVideoRecorder(
                     file.delete()
                     throw IllegalStateException("unsupported_video_codec:$videoMimeType")
                 }
+                val endedAt = System.currentTimeMillis()
                 val segment = FinalizedSegment(
                     file = file,
+                    startedAtEpochMs = segmentStartedAtMs,
+                    endedAtEpochMs = endedAt,
                     durationMillis = duration,
                     sizeBytes = file.length(),
                     sha256 = sha256,
