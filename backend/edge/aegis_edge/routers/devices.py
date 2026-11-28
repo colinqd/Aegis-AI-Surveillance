@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/api/v1/devices", tags=["devices"])
 
 def enrollment_digest(code: str) -> str:
     pepper = get_settings().token_pepper.get_secret_value().encode()
-    return hashlib.sha256(pepper + code.encode()).hexdigest()
+    return hmac.new(pepper, code.encode(), hashlib.sha256).hexdigest()
 
 
 @router.post("/enroll", response_model=EnrollmentResponse, status_code=201)
