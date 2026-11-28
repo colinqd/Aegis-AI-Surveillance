@@ -12,7 +12,8 @@ import androidx.core.content.ContextCompat
 class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            if (grants[Manifest.permission.CAMERA] == true) startMonitoringService()
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED) startMonitoringService()
             else statusView?.text = "Camera permission is required to start monitoring."
         }
 
