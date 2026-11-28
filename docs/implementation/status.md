@@ -11,7 +11,7 @@
 - [x] Alembic initial Edge database migration and Python CI workflow.
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
 - [x] Android camera foreground service lifecycle baseline.
-- [x] CameraX back-camera video capture and rolling 45-second H.264 MP4 segments in app-private storage.
+- [x] CameraX back-camera video capture and rolling 45-second segments in app-private storage; finalized files are inspected and only H.264 AVC (`video/avc`) is accepted.
 - [x] Segment finalization metadata: duration, byte size, and SHA-256 digest.
 - [x] Android debug-build CI workflow and recording-policy unit tests.
 
