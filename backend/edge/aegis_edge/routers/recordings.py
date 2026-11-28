@@ -60,6 +60,15 @@ async def upload_recording(
     if request.headers.get("content-type", "").split(";", 1)[0].lower() != "video/mp4":
         raise HTTPException(status_code=415, detail="content_type_must_be_video_mp4")
 
+    indexed = db.scalar(select(RecordingSegment).where(
+        RecordingSegment.id == segment_id
+    ).with_for_update())
+    if indexed is not None:
+        if indexed.site_id != site_id or indexed.device_id != device_id or indexed.sha256 != content_sha256.lower():
+            raise HTTPException(status_code=409, detail="recording_index_conflict")
+        if indexed.status in {"DELETE_PENDING", "TRASHED", "DELETED", "MISSING"}:
+            raise HTTPException(status_code=409, detail="recording_segment_not_available")
+
     settings = get_settings()
     ensure_recordings_storage_ready(settings)
     started = datetime.fromtimestamp(started_at_ms / 1000, tz=timezone.utc)
