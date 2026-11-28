@@ -10,19 +10,22 @@
 - [x] INIT-014 leased MQTT QoS 1 outbox publisher with TLS, retries, dead-letter state, and a strict Central payload allowlist.
 - [x] Alembic initial Edge database migration and Python CI workflow.
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
-- [x] Android camera foreground-service lifecycle baseline and debug-build CI workflow.
+- [x] Android camera foreground service lifecycle baseline.
+- [x] CameraX back-camera video capture and rolling 45-second H.264 MP4 segments in app-private storage.
+- [x] Segment finalization metadata: duration, byte size, and SHA-256 digest.
+- [x] Android debug-build CI workflow and recording-policy unit tests.
 
 ## Not yet implemented or validated
 
-- [ ] Edge administrator RBAC, enrollment grant management API, rate limiting, token rotation/revocation API, and comprehensive audit logs.
-- [ ] Central ingestion consumer and end-to-end outbox integration tests against PostgreSQL + MQTT.
-- [ ] Android real CameraX capture, H.264 segment writer, pre-event ring buffer, and durable upload/sync worker.
-- [ ] Android model loading, person/animal/face/fall inference pipelines, and accuracy/performance benchmarks.
+- [ ] Room persistence for recording segment metadata and a durable upload/sync queue.
+- [ ] Pre-event ring buffer, event-triggered recording pinning, disk quota, and retention cleanup.
+- [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
 - [ ] Android secure credential storage, API enrollment flow, authenticated REST calls, and MQTT TLS client integration.
 - [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
+- [ ] Central ingestion consumer and end-to-end outbox integration tests against PostgreSQL + MQTT.
 - [ ] ESP32 MQTT/TLS transport, per-device ACL, ACK/state telemetry, replay protection, secure OTA, and physical servo qualification.
 - [ ] Full system deployment and end-to-end acceptance tests.
 
 ## Validation status
 
-The current branch contains source code and CI workflows. The GitHub Actions workflows must complete successfully before merge. No claim is made that Android camera capture, 24/7 operation, AI accuracy, MQTT broker integration, database production migrations, or physical servo behavior has been validated. The ESP32 serial firmware remains a bench-test baseline only.
+The current branch contains source code and CI workflows. The GitHub Actions workflows must complete successfully before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
