@@ -16,7 +16,7 @@ def issue_token() -> str:
 
 def token_digest(token: str) -> str:
     pepper = get_settings().token_pepper.get_secret_value().encode()
-    return hashlib.sha256(pepper + token.encode()).hexdigest()
+    return hmac.new(pepper, token.encode(), hashlib.sha256).hexdigest()
 
 
 def verify_digest(token: str, expected: str) -> bool:
