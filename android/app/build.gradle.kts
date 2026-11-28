@@ -31,4 +31,5 @@ dependencies {
     implementation(project(":core:ptz"))
     implementation(project(":core:network"))
     implementation(project(":core:database"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
