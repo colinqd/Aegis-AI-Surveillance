@@ -104,7 +104,12 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
         }
     }
 
-    private fun retryDelayMs(attempts: Int): Long {\n        val multiplier = 1L shl (attempts - 1).coerceIn(0, 10)\n        return minOf(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * multiplier)\n    }\n\n    companion object {
+    private fun retryDelayMs(attempts: Int): Long {
+        val multiplier = 1L shl (attempts - 1).coerceIn(0, 10)
+        return minOf(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * multiplier)
+    }
+
+    companion object {
         private const val BATCH_SIZE = 8
         private const val MAX_ATTEMPTS = 12
         private const val UPLOAD_LEASE_MS = 10L * 60L * 1000L
