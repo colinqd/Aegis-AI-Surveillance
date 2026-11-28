@@ -65,8 +65,13 @@ def adjust_reservation(db:Session,site_id:str,device_id:str,segment_id:str,actua
     row.reserved_bytes=actual_bytes;row.expires_at=now+timedelta(hours=2);row.updated_at=now;db.commit()
 
 def renew_reservation(db:Session,segment_id:str):
-    now=now_utc();row=db.get(StorageQuotaReservation,segment_id)
-    if not row or row.status!="ACTIVE": raise HTTPException(409,"quota_reservation_not_active")
+    now=now_utc()
+    row=db.get(StorageQuotaReservation,segment_id)
+    if not row or row.status!="ACTIVE":
+        raise HTTPException(409,"quota_reservation_not_active")
+    if row.expires_at<=now:
+        row.status="EXPIRED";row.released_at=now;row.updated_at=now;db.commit()
+        raise HTTPException(409,"quota_reservation_lease_expired")
     row.expires_at=now+timedelta(hours=2);row.updated_at=now;db.commit()
 
 def release_reservation(db:Session,segment_id:str):
