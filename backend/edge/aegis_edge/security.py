@@ -1,0 +1,47 @@
+import hashlib
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+from fastapi import Depends, Header, HTTPException
+from sqlalchemy.orm import Session
+
+from aegis_edge.config import get_settings
+from aegis_edge.db import get_db
+from aegis_edge.models import Device
+
+
+def issue_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def token_digest(token: str) -> str:
+    pepper = get_settings().token_pepper.get_secret_value().encode()
+    return hashlib.sha256(pepper + token.encode()).hexdigest()
+
+
+def verify_digest(token: str, expected: str) -> bool:
+    return hmac.compare_digest(token_digest(token), expected)
+
+
+def authenticate_device(
+    authorization: str | None = Header(default=None),
+    x_device_id: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Device:
+    if not authorization or not authorization.startswith("Bearer ") or not x_device_id:
+        raise HTTPException(status_code=401, detail="device_authentication_required")
+    token = authorization.removeprefix("Bearer ").strip()
+    device = db.get(Device, x_device_id)
+    now = datetime.now(timezone.utc)
+    if (
+        not device
+        or device.revoked
+        or device.token_expires_at <= now
+        or not verify_digest(token, device.token_hash)
+    ):
+        raise HTTPException(status_code=401, detail="invalid_device_credentials")
+    return device
+
+
+def token_expiry(days: int) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=days)
