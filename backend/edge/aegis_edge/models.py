@@ -246,3 +246,17 @@ class SiteAdminAuditEvent(Base):
     resource_id: Mapped[str | None] = mapped_column(String(36))
     details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class SiteCapacitySnapshot(Base):
+    __tablename__ = "site_capacity_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    volume_total_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    volume_used_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    volume_free_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    indexed_recording_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reserved_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quota_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    quota_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
