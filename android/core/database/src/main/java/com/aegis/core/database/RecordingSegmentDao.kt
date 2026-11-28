@@ -13,15 +13,19 @@ interface RecordingSegmentDao {
     @Query(
         """
         SELECT * FROM recording_segments
-        WHERE startedAtEpochMs < :windowEndEpochMs
+        WHERE state != 'DELETING'
+          AND startedAtEpochMs < :windowEndEpochMs
           AND endedAtEpochMs > :windowStartEpochMs
         ORDER BY startedAtEpochMs
         """
     )
     suspend fun overlapping(windowStartEpochMs: Long, windowEndEpochMs: Long): List<RecordingSegment>
 
-    @Query("UPDATE recording_segments SET state = :state WHERE segmentId = :segmentId")
+    @Query("UPDATE recording_segments SET state = :state WHERE segmentId = :segmentId AND state != 'DELETING'")
     suspend fun setState(segmentId: String, state: String)
+
+    @Query("SELECT * FROM recording_segments WHERE segmentId = :segmentId LIMIT 1")
+    suspend fun byId(segmentId: String): RecordingSegment?
 
     @Query("SELECT * FROM recording_segments WHERE state = :state ORDER BY startedAtEpochMs LIMIT :limit")
     suspend fun byState(state: String, limit: Int): List<RecordingSegment>
@@ -35,8 +39,8 @@ interface RecordingSegmentDao {
     @Query(
         """
         SELECT * FROM recording_segments AS s
-        WHERE s.state != 'PINNED'
-          AND s.createdAtEpochMs < :waitingConfigExpiryEpochMs
+        WHERE s.state NOT IN ('PINNED', 'DELETING')
+          AND (:forceOldest = 1 OR s.createdAtEpochMs < :waitingConfigExpiryEpochMs)
           AND NOT EXISTS (
               SELECT 1 FROM recording_upload_jobs AS j
               WHERE j.segmentId = s.segmentId
@@ -46,8 +50,26 @@ interface RecordingSegmentDao {
         LIMIT :limit
         """
     )
-    suspend fun deletionCandidates(waitingConfigExpiryEpochMs: Long, limit: Int): List<RecordingSegment>
+    suspend fun deletionCandidates(
+        waitingConfigExpiryEpochMs: Long,
+        forceOldest: Boolean,
+        limit: Int
+    ): List<RecordingSegment>
 
-    @Query("DELETE FROM recording_segments WHERE segmentId = :segmentId AND state != 'PINNED'")
-    suspend fun deleteIfUnpinned(segmentId: String): Int
+    @Query(
+        """
+        UPDATE recording_segments SET state = 'DELETING'
+        WHERE segmentId = :segmentId
+          AND state NOT IN ('PINNED', 'DELETING')
+          AND NOT EXISTS (
+              SELECT 1 FROM recording_upload_jobs AS j
+              WHERE j.segmentId = :segmentId
+                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY')
+          )
+        """
+    )
+    suspend fun claimForDeletion(segmentId: String): Int
+
+    @Query("DELETE FROM recording_segments WHERE segmentId = :segmentId AND state = 'DELETING'")
+    suspend fun deleteClaimed(segmentId: String): Int
 }
