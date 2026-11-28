@@ -2,6 +2,8 @@ package com.aegis.core.recording
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -27,7 +29,8 @@ data class FinalizedSegment(
     val file: File,
     val durationMillis: Long,
     val sizeBytes: Long,
-    val sha256: String
+    val sha256: String,
+    val videoMimeType: String
 )
 
 /**
@@ -176,11 +179,17 @@ class SegmentedVideoRecorder(
                 val sha256 = digest.digest().joinToString("") { byte ->
                     (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                 }
+                val videoMimeType = findVideoMimeType(file)
+                if (videoMimeType != "video/avc") {
+                    file.delete()
+                    throw IllegalStateException("unsupported_video_codec:$videoMimeType")
+                }
                 val segment = FinalizedSegment(
                     file = file,
                     durationMillis = duration,
                     sizeBytes = file.length(),
-                    sha256 = sha256
+                    sha256 = sha256,
+                    videoMimeType = videoMimeType
                 )
                 mainHandler.post {
                     if (!stopping.get()) onSegmentFinalized(segment)
@@ -190,6 +199,20 @@ class SegmentedVideoRecorder(
                     reportError("segment_hash_failed: ${error.message ?: error.javaClass.simpleName}")
                 }
             }
+        }
+    }
+
+    private fun findVideoMimeType(file: File): String {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) return mime
+            }
+            throw IllegalStateException("video_track_missing")
+        } finally {
+            extractor.release()
         }
     }
 
