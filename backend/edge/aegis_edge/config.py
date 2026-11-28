@@ -27,6 +27,20 @@ class Settings(BaseSettings):
             raise ValueError("AEGIS_TOKEN_PEPPER must contain at least 32 characters")
         return value
 
+    @field_validator("recording_retention_days")
+    @classmethod
+    def validate_retention_days(cls, value: int) -> int:
+        if not 1 <= value <= 3650:
+            raise ValueError("AEGIS_RECORDING_RETENTION_DAYS must be between 1 and 3650")
+        return value
+
+    @field_validator("recording_trash_grace_days")
+    @classmethod
+    def validate_trash_grace_days(cls, value: int) -> int:
+        if not 1 <= value <= 365:
+            raise ValueError("AEGIS_RECORDING_TRASH_GRACE_DAYS must be between 1 and 365")
+        return value
+
     @field_validator("max_recording_bytes")
     @classmethod
     def validate_recording_limit(cls, value: int) -> int:
