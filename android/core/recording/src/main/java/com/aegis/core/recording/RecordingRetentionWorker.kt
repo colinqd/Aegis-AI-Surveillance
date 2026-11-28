@@ -20,6 +20,7 @@ class RecordingRetentionWorker(
         val database = AegisDatabaseProvider.get(applicationContext)
         val segmentDao = database.recordingSegmentDao()
         val uploadDao = database.recordingUploadDao()
+        segmentDao.recoverDeletionClaims()
         val expiry = System.currentTimeMillis() - UNCONFIGURED_RETENTION_MS
         var totalBytes = segmentDao.totalBytes()
         var deletedCount = 0
