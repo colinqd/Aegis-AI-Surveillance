@@ -61,9 +61,6 @@ async def upload_recording(
         / started.strftime("%Y") / started.strftime("%m") / started.strftime("%d")
     )
     directory.mkdir(parents=True, exist_ok=True)
-    minimum_free = getattr(settings, "min_recordings_free_bytes", 0)
-    if shutil.disk_usage(directory).free < minimum_free:
-        raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
     target = directory / f"{segment_id}.mp4"
     metadata_target = directory / f"{segment_id}.json"
     lock_path = directory / f".{segment_id}.lock"
@@ -89,6 +86,10 @@ async def upload_recording(
             if hmac.compare_digest(existing_digest, content_sha256.lower()):
                 return {"stored": True, "duplicate": True, "segment_id": segment_id}
             raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
+
+        minimum_free = getattr(settings, "min_recordings_free_bytes", 0)
+        if shutil.disk_usage(directory).free < minimum_free:
+            raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
 
         digest = hashlib.sha256()
         byte_count = 0
