@@ -1,0 +1,30 @@
+name: Edge API CI
+
+on:
+  push:
+    paths:
+      - "backend/edge/**"
+      - ".github/workflows/edge-ci.yml"
+  pull_request:
+    paths:
+      - "backend/edge/**"
+      - ".github/workflows/edge-ci.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/edge
+    env:
+      AEGIS_TOKEN_PEPPER: ci-only-pepper-value-with-more-than-32-characters
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/edge/pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m compileall -q aegis_edge migrations tests
+      - run: python -m pytest -q
