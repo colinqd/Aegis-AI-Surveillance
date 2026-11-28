@@ -63,3 +63,15 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 - [x] Retention preview, trash transition, and grace-period purge all exclude active legal holds; event links remain as evidence associations but no longer block expiry by themselves.
 - [ ] Existing legacy event-linked rows remain conservatively protected; review/backfill is required before any policy-based release.
 - [ ] Site-admin authenticated policy/hold API, UI, legal/compliance workflow, and PostgreSQL concurrency tests remain outstanding.
+
+
+## INIT-021 site administration and storage governance
+
+- [x] Site-scoped management identities with HMAC-SHA-256 bearer-token digests, expiry, revocation and role constraint.
+- [x] RBAC roles: viewer (read), operator (read + place Legal Hold), site_admin (policy changes, hold release, user lifecycle and audit).
+- [x] Site isolation checks on all administrative routes; device credentials remain separate.
+- [x] Admin APIs for quota policy, event retention policy, recording metadata, Legal Holds, retention preview, user lifecycle and audit history.
+- [x] Site capacity snapshot table, collector CLI and history endpoint; collection requires trusted scheduler configuration.
+- [x] No HTTP physical-delete endpoint; existing two-key operator deletion gate remains unchanged.
+- [ ] React/Tauri management UI, OIDC/SSO + MFA, token rotation, approval workflow and external immutable audit export remain outstanding.
+- [ ] PostgreSQL multi-session RBAC, legal-hold race and policy update concurrency tests remain outstanding.
