@@ -5,6 +5,7 @@ import com.aegis.core.database.AegisDatabase
 import com.aegis.core.database.RecordingEventSegment
 import com.aegis.core.database.RecordingEventWindow
 import com.aegis.core.database.RecordingSegment
+import com.aegis.core.database.RecordingUploadJob
 
 /**
  * Persists local-only recording metadata and pins every segment intersecting an event window.
@@ -26,6 +27,7 @@ class RecordingSegmentStore(private val database: AegisDatabase) {
                     codecMime = segment.videoMimeType
                 )
             )
+            database.recordingUploadDao().enqueue(RecordingUploadJob(segmentId = segmentId))
             val windows = database.recordingEventDao().windowsOverlappingSegment(
                 segment.startedAtEpochMs,
                 segment.endedAtEpochMs
