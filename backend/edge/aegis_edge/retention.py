@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import SessionLocal
-from aegis_edge.models import EventRecordingSegment, RecordingRetentionAudit, RecordingSegment
+from aegis_edge.models import RecordingLegalHold, RecordingRetentionAudit, RecordingSegment
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -36,16 +36,20 @@ def _audit(db: Session, segment: RecordingSegment, action: str,
     ))
 
 
-def retention_preview(db: Session, root: Path, now: datetime, limit: int = 2000) -> dict:
-    linked = exists(select(EventRecordingSegment.event_id).where(
-        EventRecordingSegment.segment_id == RecordingSegment.id
+def _active_legal_hold_exists():
+    return exists(select(RecordingLegalHold.id).where(
+        RecordingLegalHold.segment_id == RecordingSegment.id,
+        RecordingLegalHold.released_at.is_(None),
     ))
+
+
+def retention_preview(db: Session, root: Path, now: datetime, limit: int = 2000) -> dict:
     candidates = db.scalars(select(RecordingSegment).where(
         RecordingSegment.status == "READY",
         RecordingSegment.protected.is_(False),
         RecordingSegment.retention_until.is_not(None),
         RecordingSegment.retention_until <= now,
-        ~linked,
+        ~_active_legal_hold_exists(),
     ).order_by(RecordingSegment.retention_until).limit(limit)).all()
     items = []
     for segment in candidates:
@@ -129,13 +133,14 @@ def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int,
         RecordingSegment.trashed_at.is_not(None),
         RecordingSegment.trashed_at <= cutoff,
         RecordingSegment.protected.is_(False),
+        ~_active_legal_hold_exists(),
     ).order_by(RecordingSegment.trashed_at).limit(limit)).all()
     purged = 0
     for segment in trashed:
-        linked = db.scalar(select(exists().where(
-            EventRecordingSegment.segment_id == segment.id
-        )))
-        if linked:
+        if db.scalar(select(exists().where(
+            RecordingLegalHold.segment_id == segment.id,
+            RecordingLegalHold.released_at.is_(None),
+        ))):
             continue
         if not segment.trashed_path:
             segment.status = "MISSING"
@@ -159,15 +164,12 @@ def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int,
 
 def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, limit: int = 2000) -> dict:
     recovered = recover_pending(db, root, now)
-    linked = exists(select(EventRecordingSegment.event_id).where(
-        EventRecordingSegment.segment_id == RecordingSegment.id
-    ))
     candidates = db.scalars(select(RecordingSegment).where(
         RecordingSegment.status == "READY",
         RecordingSegment.protected.is_(False),
         RecordingSegment.retention_until.is_not(None),
         RecordingSegment.retention_until <= now,
-        ~linked,
+        ~_active_legal_hold_exists(),
     ).order_by(RecordingSegment.retention_until).limit(limit)).all()
     moved = 0
     for candidate in candidates:
@@ -177,10 +179,11 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, l
         ).with_for_update())
         if segment is None or segment.protected or segment.status != "READY":
             continue
-        has_link = db.scalar(select(exists().where(
-            EventRecordingSegment.segment_id == segment.id
+        has_hold = db.scalar(select(exists().where(
+            RecordingLegalHold.segment_id == segment.id,
+            RecordingLegalHold.released_at.is_(None),
         )))
-        if has_link:
+        if has_hold:
             continue
         if _move_to_trash(db, segment, root, now):
             moved += 1
