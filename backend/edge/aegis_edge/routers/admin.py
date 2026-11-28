@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
@@ -375,24 +376,31 @@ def create_site_user_api(
 ):
     _scope(site_id, user)
     email = payload.email.strip().lower()
+    display_name = payload.display_name.strip()
     if "@" not in email:
         raise HTTPException(status_code=422, detail="valid_email_required")
+    if not display_name:
+        raise HTTPException(status_code=422, detail="display_name_required")
     if db.scalar(select(SiteUser.id).where(
         SiteUser.site_id == site_id, SiteUser.email == email
     )):
         raise HTTPException(status_code=409, detail="site_user_email_already_exists")
     raw_token = issue_token()
     target = SiteUser(
-        site_id=site_id, email=email, display_name=payload.display_name.strip(),
+        site_id=site_id, email=email, display_name=display_name,
         role=payload.role, token_hash=token_digest(raw_token),
         expires_at=datetime.now(timezone.utc) + timedelta(days=payload.ttl_days),
         created_by=user.id,
     )
     db.add(target)
-    db.flush()
-    _audit(db, user, "SITE_USER_CREATED", "site_user", target.id,
-           {"email": email, "role": payload.role, "ttl_days": payload.ttl_days})
-    db.commit()
+    try:
+        db.flush()
+        _audit(db, user, "SITE_USER_CREATED", "site_user", target.id,
+               {"email": email, "role": payload.role, "ttl_days": payload.ttl_days})
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="site_user_email_already_exists") from exc
     return {"user_id": target.id, "site_id": site_id, "email": email,
             "display_name": target.display_name, "role": target.role,
             "expires_at": target.expires_at, "access_token": raw_token}
