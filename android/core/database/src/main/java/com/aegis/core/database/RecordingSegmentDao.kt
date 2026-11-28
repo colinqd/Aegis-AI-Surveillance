@@ -70,6 +70,9 @@ interface RecordingSegmentDao {
     )
     suspend fun claimForDeletion(segmentId: String): Int
 
+    @Query("UPDATE recording_segments SET state = 'READY' WHERE state = 'DELETING'")
+    suspend fun recoverDeletionClaims()
+
     @Query("DELETE FROM recording_segments WHERE segmentId = :segmentId AND state = 'DELETING'")
     suspend fun deleteClaimed(segmentId: String): Int
 }
