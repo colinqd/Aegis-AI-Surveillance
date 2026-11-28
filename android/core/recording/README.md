@@ -12,15 +12,25 @@ The default recording policy uses 45-second segments (allowed range 30–60 seco
 
 Finalized segments are indexed in the local Room database with local path, start/end timestamps, duration, byte size, SHA-256, codec MIME, and lifecycle state. Recording metadata and local file paths remain on the Android device and are not sent to Central.
 
-The database schema is version 2 and includes a non-destructive migration from the existing version 1 local-event schema. The database provider is a process-wide singleton.
+The database schema is version 3 and includes non-destructive migrations from v1 to v2 and v2 to v3. Version 3 adds a durable recording upload-job table. The database provider is a process-wide singleton.
 
 The service accepts an explicit event marker through `CameraMonitorService.ACTION_MARK_EVENT`, with `EXTRA_EVENT_ID` and optional `EXTRA_EVENT_AT_EPOCH_MS`. The default event window is 10 seconds before and 20 seconds after the event. Already-finalized segments intersecting the window are pinned immediately; segments finalized later are matched against the persisted event window and pinned as well. Event-to-segment links use a composite key and are idempotent.
 
 **Important precision limitation:** pinning is segment-granular, not frame-accurate. With 45-second files, an event may retain up to roughly one whole segment beyond either requested boundary. It does not trim or concatenate clips. A true short rolling buffer requires shorter internal chunks or a separate encoded ring buffer.
 
+## Storage quota and retention
+
+`RecordingRetentionWorker` runs every six hours. It enforces a soft 10 GiB local quota and expires unconfigured local recordings after seven days. It never selects PINNED segments or segments whose NAS jobs are pending, uploading, or retrying. When the quota is exceeded, it removes the oldest eligible files first. Deletion is claimed in Room before file removal, and interrupted deletion claims are recovered on the next run. Event-window expiry is not yet implemented, so event-pinned files remain protected until an explicit event-retention policy is added.
+
+## NAS upload queue
+
+Each finalized segment creates a durable `recording_upload_jobs` row in the same Room transaction as its metadata. The Android client uses WorkManager with connected-network constraints, a one-time trigger after segment finalization, and a 15-minute periodic reconciliation. Upload state survives process death; stale UPLOADING leases are recovered. Retries use WorkManager backoff and stop after 12 attempts. The bearer credential and NAS settings are encrypted using an AES-GCM key held by Android Keystore.
+
+The client contract is `PUT /api/v1/sites/{siteId}/devices/{deviceId}/recordings/{segmentId}` with the MP4 body and SHA-256 / timestamp / codec headers. The endpoint must require HTTPS and bearer authentication, verify the digest, and make `segmentId` idempotent. **The Android uploader is implemented, but the NAS-side HTTP receiver and end-to-end upload verification are not yet implemented.** The configuration API is exposed through `NasSyncConfigStore.save(context, NasSyncConfig(...))`; no settings UI or enrollment-to-NAS credential provisioning exists yet.
+
 ## Remaining limitations
 
-- No storage quota enforcement, retention cleanup, event-window expiry, or NAS upload queue yet.
+- Event-window expiry and exact clip extraction are not implemented.
 - No event source is wired to call the service action automatically; AI/event ingestion must invoke the marker action.
 - CameraX codec availability, sustained thermal behavior, bitrate, file integrity, and 24/7 operation must be verified on physical Android hardware.
 - Camera permission must be granted before the camera foreground service starts. Android/OEM background-start restrictions still apply.
