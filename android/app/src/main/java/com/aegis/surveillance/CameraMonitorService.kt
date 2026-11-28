@@ -19,6 +19,8 @@ import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.recording.FinalizedSegment
 import com.aegis.core.recording.RecordingSegmentStore
 import com.aegis.core.recording.SegmentedVideoRecorder
+import com.aegis.core.recording.RecordingRetentionScheduler
+import com.aegis.core.network.NasSyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +34,8 @@ class CameraMonitorService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         recordingStore = RecordingSegmentStore(AegisDatabaseProvider.get(applicationContext))
+        RecordingRetentionScheduler.schedule(applicationContext)
+        NasSyncScheduler.schedulePeriodic(applicationContext)
         createNotificationChannel()
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
@@ -102,6 +106,7 @@ class CameraMonitorService : LifecycleService() {
         )
         serviceScope.launch {
             runCatching { recordingStore.recordFinalized(segment) }
+                .onSuccess { NasSyncScheduler.enqueue(applicationContext) }
                 .onFailure {
                     Log.e(TAG, "segment_metadata_persist_failed file=${segment.file.name}", it)
                 }
