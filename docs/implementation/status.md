@@ -43,4 +43,10 @@ The current branch contains source code and CI workflows. Edge API CI passed for
 - [x] NAS retention preview API with expiry deadlines, disk-file existence checks, and explicit preview-only/no-delete behavior.
 - [x] NAS retention operator workflow: preview-only default, explicit deletion enable flag, DELETE_PENDING -> same-volume .trash rename -> grace-period purge, crash recovery, path traversal protection, and action audit records.
 - [x] NAS integrity scan and recovery manifest: indexed-file existence, size and SHA-256 verification, path/symlink safety checks, orphan MP4 discovery, persistent integrity outcomes, and append-only scan ledger. Scan never mutates media files.
-- [ ] Per-site hard quota enforcement, site-admin retention controls, and a tested end-to-end restore runbook remain outstanding.
+- [x] INIT-018 per-site NAS quota policy, warning/critical thresholds, operator-only policy CLI with audit trail, quota-aware capacity status, and upload-time hard quota rejection.
+- [ ] Authenticated site-admin UI/API for storage policy, capacity history/trend metrics, tiered event retention, and a tested end-to-end restore runbook remain outstanding.
+
+
+## INIT-018 validation notes
+
+Per-site quotas are opt-in and are not retroactively assigned to sites. The capacity endpoint reports indexed site usage separately from physical NAS volume usage. Upload admission uses the site policy row lock and a conservative indexed-byte sum; filesystem reconciliation and multi-process load testing remain required before treating quotas as a strict accounting boundary.

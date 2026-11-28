@@ -11,12 +11,14 @@ from pathlib import Path
 import aiofiles
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
-from aegis_edge.models import Device, Event, EventRecordingSegment, RecordingSegment
+from aegis_edge.models import (
+    Device, Event, EventRecordingSegment, RecordingSegment, SiteStoragePolicy,
+)
 from aegis_edge.security import authenticate_device
 from aegis_edge.routers.storage import ensure_recordings_storage_ready
 
@@ -121,6 +123,32 @@ async def upload_recording(
         free_bytes = shutil.disk_usage(directory).free
         if free_bytes - expected_bytes < minimum_free:
             raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
+
+        # Serialize quota checks for sites with an explicitly provisioned policy.
+        policy = db.scalar(
+            select(SiteStoragePolicy).where(
+                SiteStoragePolicy.site_id == site_id
+            ).with_for_update()
+        )
+        if policy is not None and policy.enabled:
+            quota_used = int(db.scalar(
+                select(func.coalesce(func.sum(RecordingSegment.size_bytes), 0)).where(
+                    RecordingSegment.site_id == site_id,
+                    RecordingSegment.status.in_((
+                        "READY", "PROTECTED", "DELETE_PENDING", "TRASHED", "MISSING"
+                    )),
+                )
+            ) or 0)
+            if quota_used + expected_bytes > policy.quota_bytes:
+                raise HTTPException(
+                    status_code=507,
+                    detail={
+                        "code": "site_storage_quota_exceeded",
+                        "quota_bytes": policy.quota_bytes,
+                        "used_bytes": quota_used,
+                        "requested_bytes": expected_bytes,
+                    },
+                )
 
         digest = hashlib.sha256()
         byte_count = 0

@@ -77,3 +77,19 @@ Revision `0004_recording_integrity` adds a per-segment integrity state and a dur
 - Run against a mounted, stable NAS volume and avoid concurrent retention moves. Use filesystem snapshots/backups independently of the application.
 
 The integrity scanner is deliberately conservative: it produces evidence and a recovery plan, not an automatic data-repair decision.
+
+
+## Per-site NAS capacity policy (INIT-018)
+
+Apply Alembic revision `0005_site_storage_policy` before configuring quotas. A site has no hard quota until an operator explicitly provisions one; this avoids silently imposing an arbitrary limit on existing deployments.
+
+- Configure a quota (example: 2 TiB, warning at 80%, critical at 90%):
+  `python -m aegis_edge.storage_policy --site-id <SITE_UUID> --quota-gib 2048 --warning-percent 80 --critical-percent 90 --actor <OPERATOR_ID>`
+- Disable enforcement without deleting its policy: add `--disable`. Re-enable by running the command without that flag.
+- Every create/update is recorded in `site_storage_policy_audit`; device bearer tokens cannot change site-wide policy.
+- `GET /api/v1/storage` now reports site-indexed usage, quota remaining, percentage, warning/critical/exhausted state, and volume-level free-space readiness separately.
+- Uploads fail with HTTP 507 before accepting bytes when the configured site quota would be exceeded. Existing idempotent uploads remain acknowledged.
+- Quota accounting includes READY, PROTECTED, DELETE_PENDING, TRASHED, and MISSING index entries. Counting missing files conservatively avoids silently freeing quota while storage integrity is unresolved. DELETED entries are excluded.
+- Quota checks serialize on the site policy row where the database supports row locks. Deployments should still monitor upload concurrency and reconcile indexed usage against actual filesystem usage; quota enforcement is based on indexed metadata, not a filesystem scan.
+
+Thresholds are alerts only; this change does not automatically delete or shorten retention. Keep event-protected recordings and the NAS free-space reserve as independent safeguards.
