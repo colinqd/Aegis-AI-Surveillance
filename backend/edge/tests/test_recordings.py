@@ -1,16 +1,37 @@
 import hashlib
 import os
 import shutil
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
 os.environ.setdefault("AEGIS_TOKEN_PEPPER", "test-pepper-with-at-least-32-characters")
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from aegis_edge.main import app
+from aegis_edge.db import Base, get_db
+from aegis_edge.models import Event, RecordingSegment, EventRecordingSegment
 from aegis_edge.routers import recordings
 from aegis_edge.security import authenticate_device
+
+
+
+def _install_test_database():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    def override_get_db():
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+    app.dependency_overrides[get_db] = override_get_db
+    return engine, factory
 
 
 def _headers(device_id: str, segment_id: str, payload: bytes, digest: str | None = None):
@@ -33,6 +54,7 @@ def test_recording_upload_is_digest_checked_and_idempotent(tmp_path, monkeypatch
         "get_settings",
         lambda: SimpleNamespace(recordings_dir=str(tmp_path), max_recording_bytes=1024 * 1024),
     )
+    engine, factory = _install_test_database()
     app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
         id=device_id, site_id=site_id
     )
@@ -55,6 +77,7 @@ def test_recording_upload_is_digest_checked_and_idempotent(tmp_path, monkeypatch
             assert files[0].with_suffix(".json").is_file()
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
 
 
 def test_recording_upload_rejects_digest_mismatch(tmp_path, monkeypatch):
