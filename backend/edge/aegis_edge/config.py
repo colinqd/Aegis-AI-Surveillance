@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     require_recordings_mount: bool = True
     max_recording_bytes: int = 536870912
     min_recordings_free_bytes: int = 5368709120
+    recording_retention_days: int = 30
 
     @field_validator("token_pepper")
     @classmethod
