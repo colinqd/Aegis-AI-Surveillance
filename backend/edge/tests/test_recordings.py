@@ -95,11 +95,12 @@ def test_recording_upload_is_digest_checked_and_idempotent(tmp_path, monkeypatch
                 headers={"Authorization": "Bearer test-device-token", "X-Device-ID": device_id},
             )
             assert linked.status_code == 200
-            assert linked.json()["protected"] is True
+            assert linked.json()["protection"] == "retention_policy"
             with factory() as db:
                 indexed = db.get(RecordingSegment, segment_id)
-                assert indexed.protected is True
-                assert indexed.status == "PROTECTED"
+                assert indexed.protected is False
+                assert indexed.status == "READY"
+                assert indexed.retention_until is not None
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
