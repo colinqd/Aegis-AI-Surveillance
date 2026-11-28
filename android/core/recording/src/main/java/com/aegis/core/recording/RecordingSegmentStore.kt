@@ -5,7 +5,6 @@ import com.aegis.core.database.AegisDatabase
 import com.aegis.core.database.RecordingEventSegment
 import com.aegis.core.database.RecordingEventWindow
 import com.aegis.core.database.RecordingSegment
-import java.io.File
 
 /**
  * Persists local-only recording metadata and pins every segment intersecting an event window.
