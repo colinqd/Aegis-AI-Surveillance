@@ -20,7 +20,12 @@ def reserve_quota(db:Session,site_id:str,device_id:str,segment_id:str,expected_b
     if expected_bytes<=0: raise ValueError("expected_bytes_must_be_positive")
     now=now_utc()
     policy=db.scalar(select(SiteStoragePolicy).where(SiteStoragePolicy.site_id==site_id).with_for_update())
-    if policy is None or not policy.enabled: return False
+    if policy is None or not policy.enabled:
+        stale = db.get(StorageQuotaReservation, segment_id)
+        if stale is not None and stale.status == "ACTIVE":
+            stale.status = "RELEASED"; stale.released_at = now; stale.updated_at = now
+            db.commit()
+        return False
     db.execute(update(StorageQuotaReservation).where(
         StorageQuotaReservation.site_id==site_id,StorageQuotaReservation.status=="ACTIVE",
         StorageQuotaReservation.expires_at<=now).values(status="EXPIRED",released_at=now,updated_at=now))
@@ -45,7 +50,11 @@ def adjust_reservation(db:Session,site_id:str,device_id:str,segment_id:str,actua
     policy=db.scalar(select(SiteStoragePolicy).where(SiteStoragePolicy.site_id==site_id).with_for_update())
     row=db.get(StorageQuotaReservation,segment_id)
     if policy is None or not policy.enabled:
-        if row and row.status=="ACTIVE": row.status="RELEASED";row.released_at=now;db.commit()
+        if row and row.status == "ACTIVE":
+            row.reserved_bytes = actual_bytes
+            row.expires_at = now + timedelta(hours=2)
+            row.updated_at = now
+            db.commit()
         return
     if not row or row.site_id!=site_id or row.device_id!=device_id or row.status!="ACTIVE" or row.expires_at<=now:
         db.rollback();raise HTTPException(409,"quota_reservation_missing_or_expired")
