@@ -197,6 +197,25 @@ class EventRecordingLinkRequest(BaseModel):
 event_recording_router = APIRouter(prefix="/api/v1/events", tags=["recordings"])
 
 
+@event_recording_router.get("/{event_id}/recordings")
+def event_recordings(
+    event_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    event = db.scalar(select(Event).where(Event.id == event_id, Event.device_id == device.id, Event.site_id == device.site_id))
+    if event is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    rows = db.execute(
+        select(RecordingSegment).join(EventRecordingSegment, EventRecordingSegment.segment_id == RecordingSegment.id)
+        .where(EventRecordingSegment.event_id == event_id)
+        .order_by(RecordingSegment.started_at)
+    ).scalars().all()
+    return {"event_id": event_id, "recordings": [_recording_summary(s) for s in rows]}
+
+
+
+
 @event_recording_router.post("/{event_id}/recordings")
 def link_event_recordings(
     event_id: str,
@@ -223,23 +242,6 @@ def link_event_recordings(
         segment.status = "PROTECTED"
     db.commit()
     return {"event_id": event_id, "linked_segment_ids": [s.id for s in segments], "protected": True}
-
-
-@router.get("/{event_id}/recordings")
-def event_recordings(
-    event_id: str,
-    device: Device = Depends(authenticate_device),
-    db: Session = Depends(get_db),
-):
-    event = db.scalar(select(Event).where(Event.id == event_id, Event.device_id == device.id, Event.site_id == device.site_id))
-    if event is None:
-        raise HTTPException(status_code=404, detail="event_not_found")
-    rows = db.execute(
-        select(RecordingSegment).join(EventRecordingSegment, EventRecordingSegment.segment_id == RecordingSegment.id)
-        .where(EventRecordingSegment.event_id == event_id)
-        .order_by(RecordingSegment.started_at)
-    ).scalars().all()
-    return {"event_id": event_id, "recordings": [_recording_summary(s) for s in rows]}
 
 
 @router.get("")
