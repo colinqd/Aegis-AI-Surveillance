@@ -65,7 +65,7 @@ def test_integrity_scan_detects_missing_size_and_hash_mismatch(tmp_path):
             size_bad, size_path = _segment(db, tmp_path)
             size_path.write_bytes(b"x")
             hash_bad, hash_path = _segment(db, tmp_path)
-            hash_path.write_bytes(b"changed!!")
+            hash_path.write_bytes(b"XXXXXXXXXXX")
             report = scan_integrity(db, tmp_path)
             assert report["counts"]["MISSING"] == 1
             assert report["counts"]["SIZE_MISMATCH"] == 1
