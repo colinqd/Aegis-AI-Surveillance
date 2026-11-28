@@ -15,14 +15,24 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.recording.FinalizedSegment
+import com.aegis.core.recording.RecordingSegmentStore
 import com.aegis.core.recording.SegmentedVideoRecorder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class CameraMonitorService : LifecycleService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var recordingStore: RecordingSegmentStore
     private var segmentedRecorder: SegmentedVideoRecorder? = null
 
     override fun onCreate() {
         super.onCreate()
+        recordingStore = RecordingSegmentStore(AegisDatabaseProvider.get(applicationContext))
         createNotificationChannel()
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
@@ -40,6 +50,26 @@ class CameraMonitorService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+
+        if (intent?.action == ACTION_MARK_EVENT) {
+            val eventId = intent.getStringExtra(EXTRA_EVENT_ID)
+            if (!eventId.isNullOrBlank()) {
+                val eventAt = intent.getLongExtra(EXTRA_EVENT_AT_EPOCH_MS, System.currentTimeMillis())
+                serviceScope.launch {
+                    runCatching {
+                        recordingStore.captureEvent(
+                            eventId = eventId,
+                            eventAtEpochMs = eventAt,
+                            preRollSeconds = DEFAULT_PRE_ROLL_SECONDS,
+                            postRollSeconds = DEFAULT_POST_ROLL_SECONDS
+                        )
+                    }.onFailure {
+                        Log.e(TAG, "event_recording_pin_failed event_id=$eventId", it)
+                    }
+                }
+            }
+        }
+
         if (segmentedRecorder == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -60,6 +90,7 @@ class CameraMonitorService : LifecycleService() {
     override fun onDestroy() {
         segmentedRecorder?.stop()
         segmentedRecorder = null
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -71,6 +102,12 @@ class CameraMonitorService : LifecycleService() {
             "segment_finalized file=${segment.file.name} bytes=${segment.sizeBytes} " +
                 "duration_ms=${segment.durationMillis} codec=${segment.videoMimeType} sha256=${segment.sha256}"
         )
+        serviceScope.launch {
+            runCatching { recordingStore.recordFinalized(segment) }
+                .onFailure {
+                    Log.e(TAG, "segment_metadata_persist_failed file=${segment.file.name}", it)
+                }
+        }
     }
 
     private fun onRecorderError(message: String) {
@@ -87,8 +124,14 @@ class CameraMonitorService : LifecycleService() {
     }
 
     companion object {
+        const val ACTION_MARK_EVENT = "com.aegis.surveillance.action.MARK_RECORDING_EVENT"
+        const val EXTRA_EVENT_ID = "event_id"
+        const val EXTRA_EVENT_AT_EPOCH_MS = "event_at_epoch_ms"
+
         private const val CHANNEL_ID = "aegis_monitoring"
         private const val NOTIFICATION_ID = 1001
+        private const val DEFAULT_PRE_ROLL_SECONDS = 10
+        private const val DEFAULT_POST_ROLL_SECONDS = 20
         private const val TAG = "AegisCameraService"
     }
 }
