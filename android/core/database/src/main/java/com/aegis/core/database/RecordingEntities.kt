@@ -26,8 +26,6 @@ data class RecordingSegment(
     companion object {
         const val STATE_READY = "READY"
         const val STATE_PINNED = "PINNED"
-        const val STATE_UPLOAD_PENDING = "UPLOAD_PENDING"
-        const val STATE_UPLOADED = "UPLOADED"
         const val STATE_ERROR = "ERROR"
     }
 }
@@ -54,3 +52,30 @@ data class RecordingEventSegment(
     val segmentId: String,
     val linkedAtEpochMs: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "recording_upload_jobs",
+    indices = [
+        Index(value = ["state", "createdAtEpochMs"]),
+        Index(value = ["nextAttemptAtEpochMs"])
+    ]
+)
+data class RecordingUploadJob(
+    @PrimaryKey val segmentId: String,
+    val state: String = STATE_WAITING_CONFIG,
+    val attemptCount: Int = 0,
+    val nextAttemptAtEpochMs: Long = 0L,
+    val lastError: String? = null,
+    val remotePath: String? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val uploadedAtEpochMs: Long? = null
+) {
+    companion object {
+        const val STATE_WAITING_CONFIG = "WAITING_CONFIG"
+        const val STATE_PENDING = "PENDING"
+        const val STATE_UPLOADING = "UPLOADING"
+        const val STATE_RETRY = "RETRY"
+        const val STATE_UPLOADED = "UPLOADED"
+        const val STATE_FAILED = "FAILED"
+    }
+}
