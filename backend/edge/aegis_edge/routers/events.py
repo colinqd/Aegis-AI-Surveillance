@@ -1,6 +1,5 @@
 import json
 import math
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -14,10 +13,7 @@ from aegis_edge.security import authenticate_device
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
-# Central receives only this explicit allowlist. Local metadata/evidence never enters the outbox.
-CENTRAL_SUMMARY_KEYS = {"summary", "zone", "object_class", "duration_seconds"}
-
-
+# Central receives only explicitly typed scalar summary fields. Local metadata/evidence never enters the outbox.
 def central_payload(event: Event) -> dict:
     metadata = event.metadata_json or {}
     safe_summary: dict = {}
