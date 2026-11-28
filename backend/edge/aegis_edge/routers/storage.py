@@ -1,5 +1,7 @@
+import os
 import shutil
-from fastapi import APIRouter, Depends
+
+from fastapi import APIRouter, Depends, HTTPException
 
 from aegis_edge.config import get_settings
 from aegis_edge.models import Device
@@ -8,9 +10,19 @@ from aegis_edge.security import authenticate_device
 router = APIRouter(prefix="/api/v1/storage", tags=["storage"])
 
 
+def ensure_recordings_storage_ready(settings) -> None:
+    mount_path = settings.recordings_mount_path
+    if settings.require_recordings_mount and not os.path.ismount(mount_path):
+        raise HTTPException(status_code=503, detail="recordings_volume_not_mounted")
+    if not os.path.isdir(mount_path):
+        raise HTTPException(status_code=503, detail="recordings_volume_unavailable")
+
+
 @router.get("")
 def storage_status(device: Device = Depends(authenticate_device)):
     settings = get_settings()
+    ensure_recordings_storage_ready(settings)
+    os.makedirs(settings.recordings_dir, exist_ok=True)
     usage = shutil.disk_usage(settings.recordings_dir)
     minimum_free = settings.min_recordings_free_bytes
     return {
