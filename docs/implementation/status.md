@@ -36,7 +36,7 @@
 
 ## Validation status
 
-The current branch contains source code and CI workflows. Android and Edge workflows passed for commit 6bd63d7; the retention lifecycle changes are newer and require fresh CI before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
+The current branch contains source code and CI workflows. Edge API CI passed for retention implementation commit 145a617; Android CI for the same head is still running. No physical Android/NAS hardware validation has been performed. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
 
 - [x] NAS PostgreSQL recording index with Alembic revision 0002, idempotent upload upsert, per-device recording listing, and JSON sidecar retained as filesystem metadata.
 - [x] NAS event-to-recording association API; event-linked segments become protected and are excluded from retention candidates.
