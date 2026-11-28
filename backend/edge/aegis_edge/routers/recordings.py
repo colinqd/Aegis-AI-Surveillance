@@ -2,16 +2,15 @@ import hashlib
 import hmac
 import json
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 import aiofiles
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
-from aegis_edge.db import get_db
 from aegis_edge.models import Device
 from aegis_edge.security import authenticate_device
 
@@ -33,9 +32,7 @@ async def upload_recording(
     ended_at_ms: int = Header(alias="X-Recording-Ended-At"),
     codec: str = Header(alias="X-Recording-Codec"),
     device: Device = Depends(authenticate_device),
-    db: Session = Depends(get_db),
 ):
-    del db  # Authentication dependency owns the database session for this request.
     try:
         uuid.UUID(site_id)
         uuid.UUID(device_id)
@@ -59,27 +56,38 @@ async def upload_recording(
     settings = get_settings()
     started = datetime.fromtimestamp(started_at_ms / 1000, tz=timezone.utc)
     directory = (
-        Path(settings.recordings_dir)
-        / site_id
-        / device_id
-        / started.strftime("%Y")
-        / started.strftime("%m")
-        / started.strftime("%d")
+        Path(settings.recordings_dir) / site_id / device_id
+        / started.strftime("%Y") / started.strftime("%m") / started.strftime("%d")
     )
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{segment_id}.mp4"
     metadata_target = directory / f"{segment_id}.json"
+    lock_path = directory / f".{segment_id}.lock"
 
-    if target.is_file():
-        existing_digest = await _sha256_file(target)
-        if hmac.compare_digest(existing_digest, content_sha256.lower()):
-            return {"stored": True, "duplicate": True, "segment_id": segment_id}
-        raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
-
-    temporary = directory / f".{segment_id}.{uuid.uuid4().hex}.part"
-    digest = hashlib.sha256()
-    byte_count = 0
     try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        try:
+            if time.time() - lock_path.stat().st_mtime > LOCK_STALE_SECONDS:
+                lock_path.unlink(missing_ok=True)
+                lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            else:
+                raise HTTPException(status_code=409, detail="recording_upload_in_progress")
+        except FileNotFoundError:
+            raise HTTPException(status_code=409, detail="recording_upload_in_progress")
+
+    os.close(lock_fd)
+    temporary = directory / f".{segment_id}.{uuid.uuid4().hex}.part"
+    metadata_tmp = directory / f".{segment_id}.{uuid.uuid4().hex}.json.part"
+    try:
+        if target.is_file():
+            existing_digest = await _sha256_file(target)
+            if hmac.compare_digest(existing_digest, content_sha256.lower()):
+                return {"stored": True, "duplicate": True, "segment_id": segment_id}
+            raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
+
+        digest = hashlib.sha256()
+        byte_count = 0
         async with aiofiles.open(temporary, "wb") as output:
             async for chunk in request.stream():
                 byte_count += len(chunk)
@@ -106,17 +114,15 @@ async def upload_recording(
             "sha256": actual_digest,
             "received_at": datetime.now(timezone.utc).isoformat(),
         }
-        metadata_tmp = metadata_target.with_name(f".{segment_id}.{uuid.uuid4().hex}.json.part")
         async with aiofiles.open(metadata_tmp, "w", encoding="utf-8") as output:
             await output.write(json.dumps(metadata, separators=(",", ":")))
-        os.replace(metadata_tmp, metadata_target)
         os.replace(temporary, target)
+        os.replace(metadata_tmp, metadata_target)
         return {"stored": True, "duplicate": False, "segment_id": segment_id, "size_bytes": byte_count}
-    except HTTPException:
-        raise
     finally:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
+        metadata_tmp.unlink(missing_ok=True)
+        lock_path.unlink(missing_ok=True)
 
 
 async def _sha256_file(path: Path) -> str:
@@ -125,3 +131,6 @@ async def _sha256_file(path: Path) -> str:
         while chunk := await source.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+LOCK_STALE_SECONDS = 15 * 60
