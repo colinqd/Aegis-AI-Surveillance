@@ -13,7 +13,7 @@
 - [x] Android camera foreground service lifecycle baseline.
 - [x] CameraX back-camera video capture and rolling 45-second segments in app-private storage; finalized files are inspected and only H.264 AVC (`video/avc`) is accepted.
 - [x] Segment finalization metadata: duration, byte size, SHA-256, and start/end timestamps.
-- [x] Room v2 recording segment index with a non-destructive v1-to-v2 migration.
+- [x] Room v3 recording segment index and durable upload-job queue with non-destructive v1-to-v2 and v2-to-v3 migrations.
 - [x] Durable event capture windows and idempotent event-to-segment links; overlapping finalized segments are marked PINNED.
 - [x] Android debug-build CI workflow and recording-policy unit tests.
 
@@ -21,9 +21,11 @@
 
 - [ ] Frame-accurate pre-event ring buffer or short-chunk clip extraction; current pinning retains whole overlapping 45-second segments.
 - [ ] Automatic event-source integration that invokes the recording marker.
-- [ ] Disk quota, retention cleanup, event-window expiry, and durable NAS upload/sync queue.
+- [x] Soft 10 GiB recording quota, six-hour retention worker, and seven-day expiry for unconfigured non-pinned recordings; active/retrying uploads and event-pinned segments are protected.
+- [x] Durable Room NAS upload queue, Android Keystore AES-GCM credential storage, WorkManager network-constrained uploader, idempotency/digest headers, retry handling, and periodic reconciliation.
+- [ ] NAS-side HTTP upload receiver, NAS enrollment/configuration UI, event-window expiry, and end-to-end upload verification.
 - [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
-- [ ] Android secure credential storage, API enrollment flow, authenticated REST calls, and MQTT TLS client integration.
+- [ ] Device enrollment UI, authenticated Edge REST calls, and MQTT TLS client integration.
 - [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
 - [ ] Central ingestion consumer and end-to-end outbox integration tests against PostgreSQL + MQTT.
 - [ ] ESP32 MQTT/TLS transport, per-device ACL, ACK/state telemetry, replay protection, secure OTA, and physical servo qualification.
@@ -31,4 +33,4 @@
 
 ## Validation status
 
-The current branch contains source code and CI workflows. The latest Android and Edge workflow runs must be checked against the current branch head before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
+The current branch contains source code and CI workflows. The Android and Edge workflow runs for the previous head passed; all workflows must be rechecked against the new head before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
