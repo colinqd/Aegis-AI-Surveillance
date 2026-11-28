@@ -1,0 +1,127 @@
+import hashlib
+import hmac
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import aiofiles
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from aegis_edge.config import get_settings
+from aegis_edge.db import get_db
+from aegis_edge.models import Device
+from aegis_edge.security import authenticate_device
+
+router = APIRouter(
+    prefix="/api/v1/sites/{site_id}/devices/{device_id}/recordings",
+    tags=["recordings"],
+)
+
+
+@router.put("/{segment_id}", status_code=201)
+async def upload_recording(
+    site_id: str,
+    device_id: str,
+    segment_id: str,
+    request: Request,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    content_sha256: str = Header(alias="X-Content-SHA256"),
+    started_at_ms: int = Header(alias="X-Recording-Started-At"),
+    ended_at_ms: int = Header(alias="X-Recording-Ended-At"),
+    codec: str = Header(alias="X-Recording-Codec"),
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    del db  # Authentication dependency owns the database session for this request.
+    try:
+        uuid.UUID(site_id)
+        uuid.UUID(device_id)
+        uuid.UUID(segment_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_recording_identifier")
+
+    if device.id != device_id or device.site_id != site_id:
+        raise HTTPException(status_code=403, detail="recording_device_scope_mismatch")
+    if idempotency_key != segment_id:
+        raise HTTPException(status_code=400, detail="idempotency_key_mismatch")
+    if len(content_sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in content_sha256):
+        raise HTTPException(status_code=400, detail="invalid_sha256")
+    if started_at_ms <= 0 or ended_at_ms <= started_at_ms:
+        raise HTTPException(status_code=400, detail="invalid_recording_time_range")
+    if codec != "video/avc":
+        raise HTTPException(status_code=415, detail="unsupported_recording_codec")
+    if request.headers.get("content-type", "").split(";", 1)[0].lower() != "video/mp4":
+        raise HTTPException(status_code=415, detail="content_type_must_be_video_mp4")
+
+    settings = get_settings()
+    started = datetime.fromtimestamp(started_at_ms / 1000, tz=timezone.utc)
+    directory = (
+        Path(settings.recordings_dir)
+        / site_id
+        / device_id
+        / started.strftime("%Y")
+        / started.strftime("%m")
+        / started.strftime("%d")
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{segment_id}.mp4"
+    metadata_target = directory / f"{segment_id}.json"
+
+    if target.is_file():
+        existing_digest = await _sha256_file(target)
+        if hmac.compare_digest(existing_digest, content_sha256.lower()):
+            return {"stored": True, "duplicate": True, "segment_id": segment_id}
+        raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
+
+    temporary = directory / f".{segment_id}.{uuid.uuid4().hex}.part"
+    digest = hashlib.sha256()
+    byte_count = 0
+    try:
+        async with aiofiles.open(temporary, "wb") as output:
+            async for chunk in request.stream():
+                byte_count += len(chunk)
+                if byte_count > settings.max_recording_bytes:
+                    raise HTTPException(status_code=413, detail="recording_too_large")
+                digest.update(chunk)
+                await output.write(chunk)
+
+        if byte_count == 0:
+            raise HTTPException(status_code=400, detail="empty_recording")
+        actual_digest = digest.hexdigest()
+        if not hmac.compare_digest(actual_digest, content_sha256.lower()):
+            raise HTTPException(status_code=422, detail="recording_digest_mismatch")
+
+        metadata = {
+            "segment_id": segment_id,
+            "site_id": site_id,
+            "device_id": device_id,
+            "started_at_epoch_ms": started_at_ms,
+            "ended_at_epoch_ms": ended_at_ms,
+            "codec": codec,
+            "content_type": "video/mp4",
+            "size_bytes": byte_count,
+            "sha256": actual_digest,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        }
+        metadata_tmp = metadata_target.with_name(f".{segment_id}.{uuid.uuid4().hex}.json.part")
+        async with aiofiles.open(metadata_tmp, "w", encoding="utf-8") as output:
+            await output.write(json.dumps(metadata, separators=(",", ":")))
+        os.replace(metadata_tmp, metadata_target)
+        os.replace(temporary, target)
+        return {"stored": True, "duplicate": False, "segment_id": segment_id, "size_bytes": byte_count}
+    except HTTPException:
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink(missing_ok=True)
+
+
+async def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    async with aiofiles.open(path, "rb") as source:
+        while chunk := await source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
