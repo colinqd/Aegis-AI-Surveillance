@@ -112,6 +112,7 @@ def test_recording_upload_rejects_digest_mismatch(tmp_path, monkeypatch):
         "get_settings",
         lambda: SimpleNamespace(recordings_dir=str(tmp_path), max_recording_bytes=1024 * 1024),
     )
+    engine, _ = _install_test_database()
     app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
         id=device_id, site_id=site_id
     )
@@ -140,6 +141,7 @@ def test_recording_upload_returns_507_when_nas_reserve_is_exhausted(tmp_path, mo
         ),
     )
     monkeypatch.setattr(recordings.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(4096, 4000, 96))
+    engine, _ = _install_test_database()
     app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
         id=device_id, site_id=site_id
     )
@@ -152,6 +154,7 @@ def test_recording_upload_returns_507_when_nas_reserve_is_exhausted(tmp_path, mo
             assert not list(tmp_path.rglob(f"{segment_id}.mp4"))
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
 
 
 def test_retention_preview_excludes_event_protected_recordings(tmp_path, monkeypatch):
