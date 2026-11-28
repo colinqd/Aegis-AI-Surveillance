@@ -25,8 +25,10 @@ def central_payload(event: Event) -> dict:
         if isinstance(metadata.get(key), str):
             safe_summary[key] = metadata[key][:64]
     duration = metadata.get("duration_seconds")
-    if isinstance(duration, (int, float)) and not isinstance(duration, bool) and math.isfinite(duration):
-        safe_summary["duration_seconds"] = max(0, min(float(duration), 86400))
+    if isinstance(duration, int) and not isinstance(duration, bool):
+        safe_summary["duration_seconds"] = max(0, min(duration, 86400))
+    elif isinstance(duration, float) and math.isfinite(duration):
+        safe_summary["duration_seconds"] = max(0.0, min(duration, 86400.0))
     return {
         "event_id": event.id,
         "site_id": event.site_id,
