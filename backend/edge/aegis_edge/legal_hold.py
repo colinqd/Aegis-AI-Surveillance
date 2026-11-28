@@ -18,7 +18,7 @@ def place_hold(db: Session, *, segment_id: str, actor: str, reason: str) -> Reco
     segment = db.scalar(select(RecordingSegment).where(
         RecordingSegment.id == segment_id
     ).with_for_update())
-    if segment is None or segment.status in {"DELETED", "MISSING"}:
+    if segment is None or segment.status in {"DELETE_PENDING", "DELETED", "MISSING"}:
         raise ValueError("recording_not_available_for_legal_hold")
     active = db.scalar(select(RecordingLegalHold).where(
         RecordingLegalHold.segment_id == segment_id,
