@@ -44,3 +44,18 @@ This phase provides a first API implementation, not a complete production securi
 - `AEGIS_RECORDING_RETENTION_DAYS` defaults to 30 days. This creates a retention deadline; it does not itself authorize deletion. Automatic deletion remains disabled pending a separately reviewed retention policy, audit trail, and recovery strategy.
 
 For multi-device site administration, add a site-admin role and scoped authorization before allowing cross-device listing or retention operations. Device tokens can currently query only their own device's recordings.
+
+
+## NAS retention operator workflow
+
+Revision `0003_safe_recording_retention` adds the two-phase retention lifecycle and append-only action records in `recording_retention_audit`.
+
+- Default retention deadline is 30 days. Event-linked or explicitly protected recordings are excluded; event association is conservative and protects the entire linked segment until an operator explicitly releases it.
+- Preview only: `python -m aegis_edge.retention`. This is the default and performs no filesystem mutation.
+- Execute: set `AEGIS_RECORDING_DELETION_ENABLED=true` in the trusted Edge operator environment, then run `python -m aegis_edge.retention --execute`.
+- Eligible files are first marked `DELETE_PENDING` in PostgreSQL, then atomically renamed into the same-volume `.trash/` directory and marked `TRASHED`. The database retains the index and event foreign keys.
+- Files remain recoverable in `.trash/` for `AEGIS_RECORDING_TRASH_GRACE_DAYS` (default 7 days), after which a subsequent execution purges them and records `DELETED`.
+- Interrupted `DELETE_PENDING` operations are reconciled on the next execution. Missing files are marked `MISSING`; unsafe paths outside the configured recording root are rejected.
+- Run only one retention operator process at a time. The command is intentionally not exposed as a device-authenticated HTTP endpoint. Keep the NAS filesystem snapshot/backup policy independent of this application-level grace period.
+
+Deletion is disabled by default. Do not enable it until the retention policy, event protection semantics, backups, and restore procedure have been reviewed for the deployment.
