@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -25,8 +26,10 @@ object NasSyncConfigStore {
     private const val KEY_ALIAS = "aegis.nas.sync.aes"
 
     fun save(context: Context, config: NasSyncConfig) {
-        require(config.baseUrl.startsWith("https://", ignoreCase = true)) {
-            "NAS endpoint must use HTTPS"
+        val parsedUrl = config.baseUrl.toHttpUrl()
+        require(parsedUrl.isHttps && parsedUrl.username.isEmpty() && parsedUrl.password.isEmpty()
+            && parsedUrl.query == null && parsedUrl.fragment == null) {
+            "NAS endpoint must be a clean HTTPS base URL"
         }
         require(config.siteId.isNotBlank() && config.deviceId.isNotBlank())
         require(config.bearerToken.length >= 24)
