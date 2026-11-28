@@ -75,7 +75,10 @@ def _move_to_trash(db: Session, segment: RecordingSegment, root: Path, now: date
     elif source.exists() and destination.exists():
         raise RuntimeError("both_original_and_trash_exist")
     elif not destination.exists():
-        raise FileNotFoundError("recording_missing_during_retention")
+        segment.status = "MISSING"
+        _audit(db, segment, "MISSING_BEFORE_RETENTION", segment.relative_path, trash_rel)
+        db.commit()
+        return ""
 
     segment.status = "TRASHED"
     segment.trashed_at = now
@@ -134,9 +137,18 @@ def purge_expired_trash(db: Session, root: Path, now: datetime, grace_days: int,
         )))
         if linked:
             continue
-        path = _safe_path(root, segment.trashed_path or "")
-        if path.is_file():
-            path.unlink()
+        if not segment.trashed_path:
+            segment.status = "MISSING"
+            _audit(db, segment, "MISSING_TRASH_PATH", segment.relative_path)
+            db.commit()
+            continue
+        path = _safe_path(root, segment.trashed_path)
+        if not path.is_file():
+            segment.status = "MISSING"
+            _audit(db, segment, "MISSING_TRASH_FILE", segment.relative_path, segment.trashed_path)
+            db.commit()
+            continue
+        path.unlink()
         segment.status = "DELETED"
         segment.deleted_at = now
         _audit(db, segment, "PURGED", segment.relative_path, segment.trashed_path)
@@ -170,8 +182,8 @@ def execute_retention(db: Session, root: Path, now: datetime, grace_days: int, l
         )))
         if has_link:
             continue
-        _move_to_trash(db, segment, root, now)
-        moved += 1
+        if _move_to_trash(db, segment, root, now):
+            moved += 1
     purged = purge_expired_trash(db, root, now, grace_days, limit)
     return {"recovered": recovered, "moved_to_trash": moved, "purged": purged}
 
