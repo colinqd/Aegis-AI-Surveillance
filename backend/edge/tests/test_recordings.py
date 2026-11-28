@@ -126,6 +126,7 @@ def test_recording_upload_rejects_digest_mismatch(tmp_path, monkeypatch):
             assert not list(tmp_path.rglob(f"{segment_id}.mp4"))
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
 
 
 
