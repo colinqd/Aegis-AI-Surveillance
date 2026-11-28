@@ -44,7 +44,7 @@ interface RecordingSegmentDao {
           AND NOT EXISTS (
               SELECT 1 FROM recording_upload_jobs AS j
               WHERE j.segmentId = s.segmentId
-                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY')
+                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY', 'FAILED')
           )
         ORDER BY s.startedAtEpochMs ASC
         LIMIT :limit
@@ -64,7 +64,7 @@ interface RecordingSegmentDao {
           AND NOT EXISTS (
               SELECT 1 FROM recording_upload_jobs AS j
               WHERE j.segmentId = :segmentId
-                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY')
+                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY', 'FAILED')
           )
         """
     )
