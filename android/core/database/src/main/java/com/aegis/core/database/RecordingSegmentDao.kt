@@ -18,10 +18,7 @@ interface RecordingSegmentDao {
         ORDER BY startedAtEpochMs
         """
     )
-    suspend fun overlapping(
-        windowStartEpochMs: Long,
-        windowEndEpochMs: Long
-    ): List<RecordingSegment>
+    suspend fun overlapping(windowStartEpochMs: Long, windowEndEpochMs: Long): List<RecordingSegment>
 
     @Query("UPDATE recording_segments SET state = :state WHERE segmentId = :segmentId")
     suspend fun setState(segmentId: String, state: String)
@@ -31,4 +28,26 @@ interface RecordingSegmentDao {
 
     @Query("SELECT * FROM recording_segments ORDER BY startedAtEpochMs DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<RecordingSegment>
+
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM recording_segments")
+    suspend fun totalBytes(): Long
+
+    @Query(
+        """
+        SELECT * FROM recording_segments AS s
+        WHERE s.state != 'PINNED'
+          AND s.createdAtEpochMs < :waitingConfigExpiryEpochMs
+          AND NOT EXISTS (
+              SELECT 1 FROM recording_upload_jobs AS j
+              WHERE j.segmentId = s.segmentId
+                AND j.state IN ('PENDING', 'UPLOADING', 'RETRY')
+          )
+        ORDER BY s.startedAtEpochMs ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun deletionCandidates(waitingConfigExpiryEpochMs: Long, limit: Int): List<RecordingSegment>
+
+    @Query("DELETE FROM recording_segments WHERE segmentId = :segmentId AND state != 'PINNED'")
+    suspend fun deleteIfUnpinned(segmentId: String): Int
 }
