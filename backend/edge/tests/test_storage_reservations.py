@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from aegis_edge.db import Base
 from aegis_edge.models import SiteStoragePolicy,StorageQuotaReservation
-from aegis_edge.storage_reservations import reserve_quota,cleanup_expired_reservations,release_reservation,renew_reservation
+from aegis_edge.storage_reservations import reserve_quota,adjust_reservation,cleanup_expired_reservations,release_reservation,renew_reservation
 
 def setup_db():
     engine=create_engine("sqlite://",connect_args={"check_same_thread":False},poolclass=StaticPool)
@@ -55,4 +55,21 @@ def test_expired_lease_cannot_be_renewed():
             renew_reservation(db,seg)
         assert err.value.status_code==409
         assert db.get(StorageQuotaReservation,seg).status=="EXPIRED"
+    finally: db.close();engine.dispose()
+
+
+def test_actual_bytes_are_reconciled_against_other_reservations():
+    engine,db=setup_db()
+    try:
+        site,device=str(uuid4()),str(uuid4())
+        db.add(SiteStoragePolicy(site_id=site,quota_bytes=1000,warning_percent=80,critical_percent=90,enabled=True));db.commit()
+        seg_a,seg_b=str(uuid4()),str(uuid4())
+        reserve_quota(db,site,device,seg_a,400)
+        reserve_quota(db,site,device,seg_b,500)
+        with pytest.raises(HTTPException) as err:
+            adjust_reservation(db,site,device,seg_a,600)
+        assert err.value.status_code==507
+        assert db.get(StorageQuotaReservation,seg_a).reserved_bytes==400
+        adjust_reservation(db,site,device,seg_a,300)
+        assert db.get(StorageQuotaReservation,seg_a).reserved_bytes==300
     finally: db.close();engine.dispose()
