@@ -11,11 +11,11 @@ Site-local API for device enrollment, heartbeats, event ingestion, and the trans
 - Run migrations before starting the API.
 - Start: `uvicorn aegis_edge.main:app --host 0.0.0.0 --port 8080`
 
-Never commit the pepper, database password, enrollment codes, or issued device tokens. The raw device token is returned once at enrollment; only its peppered SHA-256 digest is stored.
+Never commit the pepper, database password, enrollment codes, or issued device tokens. The raw device token is returned once at enrollment; only its HMAC-SHA-256 digest is stored.
 
 ## Provisioning an enrollment grant
 
-Create a high-entropy one-time code (at least 20 random characters) out-of-band. Compute its digest using the same pepper scheme as `routers/devices.py` and insert a row into `enrollment_grants` with a valid site UUID and expiry. A grant is consumed atomically during enrollment. Production provisioning should be an authenticated administrator workflow with audit logging; direct SQL insertion is an interim operator procedure only.
+Create a one-time code with the operator CLI: `python -m aegis_edge.create_enrollment --site-id <SITE_UUID> --ttl-hours 24`. The CLI prints the high-entropy code once and stores only its HMAC-SHA-256 digest. Deliver the code to the target device through a secure channel. A grant is consumed atomically during enrollment. The CLI is an interim trusted-operator workflow; production provisioning still needs an authenticated administrator API and audit logging.
 
 ## API
 
