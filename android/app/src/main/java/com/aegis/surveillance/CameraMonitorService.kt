@@ -69,7 +69,7 @@ class CameraMonitorService : LifecycleService() {
         Log.i(
             TAG,
             "segment_finalized file=${segment.file.name} bytes=${segment.sizeBytes} " +
-                "duration_ms=${segment.durationMillis} sha256=${segment.sha256}"
+                "duration_ms=${segment.durationMillis} codec=${segment.videoMimeType} sha256=${segment.sha256}"
         )
     }
 
