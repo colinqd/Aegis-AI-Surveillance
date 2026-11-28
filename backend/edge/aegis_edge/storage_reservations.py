@@ -6,6 +6,9 @@ from aegis_edge.models import RecordingSegment, SiteStoragePolicy, StorageQuotaR
 
 STATUSES=("READY","PROTECTED","DELETE_PENDING","TRASHED","MISSING")
 def now_utc(): return datetime.now(timezone.utc)
+def is_expired(expires_at, now):
+    if expires_at.tzinfo is None: expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= now
 
 def usage(db, site_id, segment_id, now):
     used=int(db.scalar(select(func.coalesce(func.sum(RecordingSegment.size_bytes),0)).where(
@@ -56,7 +59,7 @@ def adjust_reservation(db:Session,site_id:str,device_id:str,segment_id:str,actua
             row.updated_at = now
             db.commit()
         return
-    if not row or row.site_id!=site_id or row.device_id!=device_id or row.status!="ACTIVE" or row.expires_at<=now:
+    if not row or row.site_id!=site_id or row.device_id!=device_id or row.status!="ACTIVE" or is_expired(row.expires_at,now):
         db.rollback();raise HTTPException(409,"quota_reservation_missing_or_expired")
     used,held=usage(db,site_id,segment_id,now)
     if used+held+actual_bytes>policy.quota_bytes:
