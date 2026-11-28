@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,7 +21,7 @@ from aegis_edge.models import (
 )
 from aegis_edge.retention import _safe_path
 from aegis_edge.routers.storage import ensure_recordings_storage_ready, quota_state, site_storage_usage
-from aegis_edge.security import require_site_roles
+from aegis_edge.security import issue_token, require_site_roles, token_digest
 
 router = APIRouter(prefix="/api/v1/admin/sites/{site_id}", tags=["site-administration"])
 READ_ROLES = ("site_admin", "operator", "viewer")
@@ -53,6 +53,13 @@ class EventRetentionPolicyUpdate(BaseModel):
     event_type: str = Field(min_length=1, max_length=64)
     severity: str = Field(pattern="^(info|low|medium|high|critical)$")
     retention_days: int = Field(ge=1, le=3650)
+
+
+class SiteUserCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    display_name: str = Field(min_length=1, max_length=160)
+    role: str = Field(pattern="^(site_admin|operator|viewer)$")
+    ttl_days: int = Field(default=90, ge=1, le=365)
 
 
 class LegalHoldCreate(BaseModel):
@@ -357,6 +364,38 @@ def release_legal_hold(
     db.commit()
     return {"hold_id": hold.id, "active": False, "released_by": hold.released_by,
             "released_at": hold.released_at}
+
+
+@router.post("/users", status_code=201)
+def create_site_user_api(
+    site_id: str,
+    payload: SiteUserCreate,
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    email = payload.email.strip().lower()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="valid_email_required")
+    if db.scalar(select(SiteUser.id).where(
+        SiteUser.site_id == site_id, SiteUser.email == email
+    )):
+        raise HTTPException(status_code=409, detail="site_user_email_already_exists")
+    raw_token = issue_token()
+    target = SiteUser(
+        site_id=site_id, email=email, display_name=payload.display_name.strip(),
+        role=payload.role, token_hash=token_digest(raw_token),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=payload.ttl_days),
+        created_by=user.id,
+    )
+    db.add(target)
+    db.flush()
+    _audit(db, user, "SITE_USER_CREATED", "site_user", target.id,
+           {"email": email, "role": payload.role, "ttl_days": payload.ttl_days})
+    db.commit()
+    return {"user_id": target.id, "site_id": site_id, "email": email,
+            "display_name": target.display_name, "role": target.role,
+            "expires_at": target.expires_at, "access_token": raw_token}
 
 
 @router.get("/users")
