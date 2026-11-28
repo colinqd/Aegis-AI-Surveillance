@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shutil
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -73,6 +74,33 @@ def test_recording_upload_rejects_digest_mismatch(tmp_path, monkeypatch):
             headers = _headers(device_id, segment_id, payload, digest="0" * 64)
             response = client.put(url, content=payload, headers=headers)
             assert response.status_code == 422
+            assert not list(tmp_path.rglob(f"{segment_id}.mp4"))
+    finally:
+        app.dependency_overrides.clear()
+
+
+
+def test_recording_upload_returns_507_when_nas_reserve_is_exhausted(tmp_path, monkeypatch):
+    site_id, device_id, segment_id = str(uuid4()), str(uuid4()), str(uuid4())
+    monkeypatch.setattr(
+        recordings,
+        "get_settings",
+        lambda: SimpleNamespace(
+            recordings_dir=str(tmp_path),
+            max_recording_bytes=1024 * 1024,
+            min_recordings_free_bytes=1024,
+        ),
+    )
+    monkeypatch.setattr(recordings.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(4096, 4000, 96))
+    app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
+        id=device_id, site_id=site_id
+    )
+    payload = b"test-mp4-payload"
+    try:
+        with TestClient(app) as client:
+            url = f"/api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}"
+            response = client.put(url, content=payload, headers=_headers(device_id, segment_id, payload))
+            assert response.status_code == 507
             assert not list(tmp_path.rglob(f"{segment_id}.mp4"))
     finally:
         app.dependency_overrides.clear()
