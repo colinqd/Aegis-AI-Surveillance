@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 from aegis_edge.db import Base
 
@@ -147,7 +147,7 @@ class RecordingIntegrityCheck(Base):
 class SiteStoragePolicy(Base):
     __tablename__ = "site_storage_policies"
     site_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    quota_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    quota_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     warning_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=80)
     critical_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
