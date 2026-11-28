@@ -46,12 +46,15 @@ def quota_state(used_bytes: int, policy: SiteStoragePolicy | None, reserved_byte
             "quota_bytes": policy.quota_bytes if policy else None,
             "used_bytes": used_bytes,
             "remaining_bytes": None,
+            "reserved_bytes": reserved_bytes,
+            "effective_used_bytes": used_bytes + reserved_bytes,
             "used_percent": None,
             "status": "unconfigured" if policy is None else "disabled",
             "accepting_recordings": True,
         }
     quota = policy.quota_bytes
-    effective_used = used_bytes + reserved_bytes\n    percent = (effective_used * 100.0 / quota) if quota else 100.0
+    effective_used = used_bytes + reserved_bytes
+    percent = (effective_used * 100.0 / quota) if quota else 100.0
     if effective_used >= quota:
         status = "exhausted"
     elif percent >= policy.critical_percent:
@@ -65,7 +68,9 @@ def quota_state(used_bytes: int, policy: SiteStoragePolicy | None, reserved_byte
         "enabled": True,
         "quota_bytes": quota,
         "used_bytes": used_bytes,
-        "remaining_bytes": max(0, quota - used_bytes),
+        "remaining_bytes": max(0, quota - effective_used),
+        "reserved_bytes": reserved_bytes,
+        "effective_used_bytes": effective_used,
         "used_percent": round(percent, 2),
         "warning_percent": policy.warning_percent,
         "critical_percent": policy.critical_percent,
