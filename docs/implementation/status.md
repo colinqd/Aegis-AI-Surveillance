@@ -53,3 +53,13 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 
 - [x] INIT-019 durable upload quota reservations, PostgreSQL per-site serialized admission, lease renewal, actual-byte reconciliation, atomic index/reservation commit, failure release, expiry reclamation, and reserved-capacity reporting.
 - [ ] PostgreSQL multi-process contention tests, NAS throughput/interrupt testing, and reservation reconciliation soak tests remain outstanding.
+
+
+## INIT-020 event-aware retention and legal holds
+
+- [x] Site-scoped retention rules by exact event type + severity, with severity-wide wildcard fallback and existing global retention as fallback.
+- [x] Event-to-recording association extends the segment deadline but does not create an indefinite legal hold.
+- [x] Operator-managed legal holds with required actor/reason, mandatory release reason, and append-only retention audit records.
+- [x] Retention preview, trash transition, and grace-period purge all exclude active legal holds; event links remain as evidence associations but no longer block expiry by themselves.
+- [ ] Existing legacy event-linked rows remain conservatively protected; review/backfill is required before any policy-based release.
+- [ ] Site-admin authenticated policy/hold API, UI, legal/compliance workflow, and PostgreSQL concurrency tests remain outstanding.
