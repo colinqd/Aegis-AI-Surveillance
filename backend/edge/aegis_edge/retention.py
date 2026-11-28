@@ -106,10 +106,11 @@ def recover_pending(db: Session, root: Path, now: datetime) -> int:
             db.commit()
             recovered += 1
         elif source.exists() and destination.exists():
+            previous_trash_path = segment.trashed_path
             segment.status = "READY"
             segment.trashed_path = None
             _audit(db, segment, "RECOVERY_CONFLICT_RESTORED", segment.relative_path,
-                   segment.trashed_path, {"reason": "both_paths_exist"})
+                   previous_trash_path, {"reason": "both_paths_exist"})
             db.commit()
         else:
             segment.status = "MISSING"
