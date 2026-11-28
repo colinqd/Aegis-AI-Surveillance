@@ -30,7 +30,7 @@ data class FinalizedSegment(
     val startedAtEpochMs: Long,
     val endedAtEpochMs: Long,
     val durationMillis: Long,
-    val sizeBytes:
+    val sizeBytes: Long,
     val sha256: String,
     val videoMimeType: String
 )
