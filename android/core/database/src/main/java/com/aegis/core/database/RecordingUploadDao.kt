@@ -28,6 +28,9 @@ interface RecordingUploadDao {
     @Query("UPDATE recording_upload_jobs SET state = 'UPLOADED', uploadedAtEpochMs = :uploadedAtEpochMs, remotePath = :remotePath, lastError = NULL WHERE segmentId = :segmentId")
     suspend fun markUploaded(segmentId: String, uploadedAtEpochMs: Long, remotePath: String)
 
+    @Query("UPDATE recording_upload_jobs SET state = 'RETRY', lastError = 'worker_interrupted', nextAttemptAtEpochMs = 0 WHERE state = 'UPLOADING'")
+    suspend fun recoverInterruptedUploads()
+
     @Query("DELETE FROM recording_upload_jobs WHERE segmentId = :segmentId")
     suspend fun deleteForSegment(segmentId: String)
 }
