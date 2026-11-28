@@ -12,13 +12,16 @@
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
 - [x] Android camera foreground service lifecycle baseline.
 - [x] CameraX back-camera video capture and rolling 45-second segments in app-private storage; finalized files are inspected and only H.264 AVC (`video/avc`) is accepted.
-- [x] Segment finalization metadata: duration, byte size, and SHA-256 digest.
+- [x] Segment finalization metadata: duration, byte size, SHA-256, and start/end timestamps.
+- [x] Room v2 recording segment index with a non-destructive v1-to-v2 migration.
+- [x] Durable event capture windows and idempotent event-to-segment links; overlapping finalized segments are marked PINNED.
 - [x] Android debug-build CI workflow and recording-policy unit tests.
 
 ## Not yet implemented or validated
 
-- [ ] Room persistence for recording segment metadata and a durable upload/sync queue.
-- [ ] Pre-event ring buffer, event-triggered recording pinning, disk quota, and retention cleanup.
+- [ ] Frame-accurate pre-event ring buffer or short-chunk clip extraction; current pinning retains whole overlapping 45-second segments.
+- [ ] Automatic event-source integration that invokes the recording marker.
+- [ ] Disk quota, retention cleanup, event-window expiry, and durable NAS upload/sync queue.
 - [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
 - [ ] Android secure credential storage, API enrollment flow, authenticated REST calls, and MQTT TLS client integration.
 - [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
@@ -28,4 +31,4 @@
 
 ## Validation status
 
-The current branch contains source code and CI workflows. The GitHub Actions workflows must complete successfully before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
+The current branch contains source code and CI workflows. The latest Android and Edge workflow runs must be checked against the current branch head before merge. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
