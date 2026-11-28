@@ -5,6 +5,7 @@ app = FastAPI(title="Aegis Edge API", version="0.2.0")
 app.include_router(devices.router)
 app.include_router(events.router)
 app.include_router(recordings.router)
+app.include_router(recordings.event_recording_router)
 app.include_router(storage.router)
 
 
