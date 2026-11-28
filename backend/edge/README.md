@@ -1,6 +1,6 @@
 # Aegis Edge API
 
-Site-local API for device enrollment, heartbeats, event ingestion, and the transactional outbox.
+Site-local API for device enrollment, heartbeats, event ingestion, the transactional outbox, and device-to-NAS recording ingestion.
 
 ## Runtime
 
@@ -8,6 +8,7 @@ Site-local API for device enrollment, heartbeats, event ingestion, and the trans
 - PostgreSQL 15+
 - Install: `python -m pip install -e '.[dev]'`
 - Configure `AEGIS_DATABASE_URL` and `AEGIS_TOKEN_PEPPER` (at least 32 random characters).
+- Configure `AEGIS_RECORDINGS_DIR` (default `/var/lib/aegis/recordings`) and `AEGIS_MAX_RECORDING_BYTES` (default 512 MiB).
 - Run migrations before starting the API.
 - Start: `uvicorn aegis_edge.main:app --host 0.0.0.0 --port 8080`
 
@@ -22,6 +23,9 @@ Create a one-time code with the operator CLI: `python -m aegis_edge.create_enrol
 - `POST /api/v1/devices/enroll`: one-time enrollment code exchanged for a site-scoped device token.
 - `POST /api/v1/devices/{device_id}/heartbeat`: bearer-authenticated heartbeat; device ID must match the authenticated token.
 - `POST /api/v1/events`: bearer-authenticated event ingestion requiring `Idempotency-Key`.
+- `PUT /api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}`: bearer-authenticated streaming MP4 ingestion. Requires `X-Device-ID`, `Idempotency-Key`, `X-Content-SHA256`, `X-Recording-Started-At`, `X-Recording-Ended-At`, and `X-Recording-Codec`. The receiver verifies device/site scope, H.264 MIME, size limit, and SHA-256 before placing the MP4 in the site/device/date directory. Repeated uploads with the same segment ID and digest are idempotent.
+
+The recording endpoint is intended to be exposed only over HTTPS. The Android client uses the device token obtained during enrollment; store that credential using Android Keystore-backed encryption. The server stores the raw recording and a metadata sidecar on the site-local volume; neither is forwarded to Central.
 
 ## Important limitations
 
