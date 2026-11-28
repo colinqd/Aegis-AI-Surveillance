@@ -43,9 +43,27 @@ def upgrade():
     )
     for col in ("site_id", "actor_user_id", "action", "created_at"):
         op.create_index(f"ix_site_admin_audit_events_{col}", "site_admin_audit_events", [col])
+    op.create_table(
+        "site_capacity_snapshots",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("site_id", sa.String(36), nullable=False),
+        sa.Column("volume_total_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("volume_used_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("volume_free_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("indexed_recording_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("reserved_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("quota_bytes", sa.BigInteger()),
+        sa.Column("quota_enabled", sa.Boolean(), nullable=False),
+        sa.Column("sampled_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+    )
+    op.create_index("ix_site_capacity_snapshots_site_id", "site_capacity_snapshots", ["site_id"])
+    op.create_index("ix_site_capacity_snapshots_sampled_at", "site_capacity_snapshots", ["sampled_at"])
 
 
 def downgrade():
+    op.drop_index("ix_site_capacity_snapshots_sampled_at", table_name="site_capacity_snapshots")
+    op.drop_index("ix_site_capacity_snapshots_site_id", table_name="site_capacity_snapshots")
+    op.drop_table("site_capacity_snapshots")
     for col in ("created_at", "action", "actor_user_id", "site_id"):
         op.drop_index(f"ix_site_admin_audit_events_{col}", table_name="site_admin_audit_events")
     op.drop_table("site_admin_audit_events")
