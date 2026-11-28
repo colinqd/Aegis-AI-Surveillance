@@ -198,9 +198,8 @@ class SegmentedVideoRecorder(
                     sha256 = sha256,
                     videoMimeType = videoMimeType
                 )
-                mainHandler.post {
-                    if (!stopping.get()) onSegmentFinalized(segment)
-                }
+                // The final active segment must still be indexed when the service is stopping.
+                mainHandler.post { onSegmentFinalized(segment) }
             } catch (error: Exception) {
                 mainHandler.post {
                     reportError("segment_hash_failed: ${error.message ?: error.javaClass.simpleName}")
