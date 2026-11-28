@@ -59,3 +59,21 @@ Revision `0003_safe_recording_retention` adds the two-phase retention lifecycle 
 - Run only one retention operator process at a time. The command is intentionally not exposed as a device-authenticated HTTP endpoint. Keep the NAS filesystem snapshot/backup policy independent of this application-level grace period.
 
 Deletion is disabled by default. Do not enable it until the retention policy, event protection semantics, backups, and restore procedure have been reviewed for the deployment.
+
+
+## NAS recording integrity and recovery
+
+Revision `0004_recording_integrity` adds a per-segment integrity state and a durable scan ledger.
+
+- Preview scan (read-only): `python -m aegis_edge.integrity`.
+- Persist verification outcomes without modifying media files: `python -m aegis_edge.integrity --apply`.
+- Export a JSON recovery manifest: `python -m aegis_edge.integrity --manifest /secure/operator-path/aegis-integrity.json`.
+- Combine options to persist and export: `python -m aegis_edge.integrity --apply --manifest /secure/operator-path/aegis-integrity.json`.
+- The scanner verifies indexed READY, PROTECTED, and TRASHED segments using stored byte size and SHA-256; it reports MISSING, SIZE_MISMATCH, HASH_MISMATCH, PATH_UNSAFE, and READ_ERROR.
+- It also reports unindexed MP4 files, including orphan files in `.trash/`. These are never automatically adopted or deleted.
+- `--apply` updates `recording_segments.integrity_status` and `last_integrity_check_at`, and appends records to `recording_integrity_checks`. It does not repair, move, overwrite, or delete recording files.
+- Recovery procedure: inspect the manifest, restore the original bytes from a trusted NAS snapshot/backup to the exact indexed relative path, then rerun the scanner. A segment is healthy only when both byte size and SHA-256 match the original index.
+- Orphan files require provenance review before a separate, explicit re-indexing workflow. Never overwrite a known indexed file with an orphan candidate.
+- Run against a mounted, stable NAS volume and avoid concurrent retention moves. Use filesystem snapshots/backups independently of the application.
+
+The integrity scanner is deliberately conservative: it produces evidence and a recovery plan, not an automatic data-repair decision.
