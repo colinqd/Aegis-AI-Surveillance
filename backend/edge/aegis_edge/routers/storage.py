@@ -11,8 +11,8 @@ router = APIRouter(prefix="/api/v1/storage", tags=["storage"])
 
 
 def ensure_recordings_storage_ready(settings) -> None:
-    mount_path = settings.recordings_mount_path
-    if settings.require_recordings_mount and not os.path.ismount(mount_path):
+    mount_path = getattr(settings, "recordings_mount_path", settings.recordings_dir)
+    if getattr(settings, "require_recordings_mount", False) and not os.path.ismount(mount_path):
         raise HTTPException(status_code=503, detail="recordings_volume_not_mounted")
     if not os.path.isdir(mount_path):
         raise HTTPException(status_code=503, detail="recordings_volume_unavailable")
