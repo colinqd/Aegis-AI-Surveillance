@@ -45,3 +45,31 @@ def authenticate_device(
 
 def token_expiry(days: int) -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=days)
+
+
+from aegis_edge.models import SiteUser
+
+
+def authenticate_site_user(
+    authorization: str | None = Header(default=None),
+    x_site_user_id: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> SiteUser:
+    if not authorization or not authorization.startswith("Bearer ") or not x_site_user_id:
+        raise HTTPException(status_code=401, detail="site_user_authentication_required")
+    token = authorization.removeprefix("Bearer ").strip()
+    user = db.get(SiteUser, x_site_user_id)
+    now = datetime.now(timezone.utc)
+    if (user is None or user.revoked or user.expires_at <= now
+            or not verify_digest(token, user.token_hash)):
+        raise HTTPException(status_code=401, detail="invalid_site_user_credentials")
+    return user
+
+
+def require_site_roles(*roles: str):
+    allowed = set(roles)
+    def dependency(user: SiteUser = Depends(authenticate_site_user)) -> SiteUser:
+        if user.role not in allowed:
+            raise HTTPException(status_code=403, detail="insufficient_site_role")
+        return user
+    return dependency
