@@ -22,8 +22,9 @@
 - [ ] Frame-accurate pre-event ring buffer or short-chunk clip extraction; current pinning retains whole overlapping 45-second segments.
 - [ ] Automatic event-source integration that invokes the recording marker.
 - [x] Soft 10 GiB recording quota, six-hour retention worker, and seven-day expiry for unconfigured non-pinned recordings; active/retrying uploads and event-pinned segments are protected.
-- [x] Durable Room NAS upload queue, Android Keystore AES-GCM credential storage, WorkManager network-constrained uploader, idempotency/digest headers, retry handling, and periodic reconciliation.
-- [ ] NAS-side HTTP upload receiver, NAS enrollment/configuration UI, event-window expiry, and end-to-end upload verification.
+- [x] Durable Room NAS upload queue, Android Keystore AES-GCM credential storage, WorkManager network-constrained uploader, idempotency/digest headers, retry handling, periodic reconciliation, and server-side digest verification tests.
+- [x] Site-local FastAPI streaming receiver with device/site authorization, SHA-256 validation, bounded streaming writes, idempotency, and metadata sidecars.
+- [ ] NAS enrollment/configuration UI, event-window expiry, NAS-side volume quota/retention, and end-to-end Android-to-NAS deployment verification.
 - [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
 - [ ] Device enrollment UI, authenticated Edge REST calls, and MQTT TLS client integration.
 - [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
