@@ -75,3 +75,4 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 - [x] No HTTP physical-delete endpoint; existing two-key operator deletion gate remains unchanged.
 - [ ] React/Tauri management UI, OIDC/SSO + MFA, token rotation, approval workflow and external immutable audit export remain outstanding.
 - [ ] PostgreSQL multi-session RBAC, legal-hold race and policy update concurrency tests remain outstanding.
+- [ ] INIT-021 Edge API and Android CI validation for final branch head is pending.
