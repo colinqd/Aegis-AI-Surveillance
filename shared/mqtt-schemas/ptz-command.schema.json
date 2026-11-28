@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegis.local/schemas/ptz-command.schema.json",
+  "title": "Aegis PTZ command",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "command_id",
+    "mode",
+    "valid_for_ms"
+  ],
+  "properties": {
+    "command_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "mode": {
+      "enum": [
+        "TRACK",
+        "MANUAL",
+        "HOME",
+        "STOP"
+      ]
+    },
+    "track_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "pan_target_deg": {
+      "type": "number",
+      "minimum": 8,
+      "maximum": 172
+    },
+    "tilt_target_deg": {
+      "type": "number",
+      "minimum": 35,
+      "maximum": 145
+    },
+    "valid_for_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "TRACK",
+              "MANUAL"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "required": [
+          "pan_target_deg",
+          "tilt_target_deg"
+        ]
+      }
+    }
+  ]
+}
