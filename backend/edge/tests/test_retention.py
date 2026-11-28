@@ -119,7 +119,7 @@ def test_retention_rejects_path_traversal(tmp_path):
         engine.dispose()
 
 
-def test_event_link_blocks_retention_even_without_protected_flag(tmp_path):
+def test_event_link_does_not_create_indefinite_retention_block(tmp_path):
     engine, factory = _database()
     now = datetime.now(timezone.utc)
     try:
@@ -137,11 +137,11 @@ def test_event_link_blocks_retention_even_without_protected_flag(tmp_path):
             segment.protected = False
             db.commit()
 
-            assert retention_preview(db, tmp_path, now)["candidate_count"] == 0
+            assert retention_preview(db, tmp_path, now)["candidate_count"] == 1
             result = execute_retention(db, tmp_path, now, grace_days=7)
-            assert result["moved_to_trash"] == 0
-            assert source.exists()
-            assert segment.status == "READY"
+            assert result["moved_to_trash"] == 1
+            assert not source.exists()
+            assert segment.status == "TRASHED"
     finally:
         engine.dispose()
 
@@ -175,7 +175,7 @@ def test_active_legal_hold_blocks_trash_and_release_requires_audited_reason(tmp_
         engine.dispose()
 
 
-def test_event_link_no_longer_creates_indefinite_hold(tmp_path):
+def test_event_link_does_not_create_a_legal_hold_without_explicit_hold(tmp_path):
     engine, factory = _database()
     now = datetime.now(timezone.utc)
     try:
