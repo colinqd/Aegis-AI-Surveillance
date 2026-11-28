@@ -75,7 +75,7 @@ def quota_state(used_bytes: int, policy: SiteStoragePolicy | None, reserved_byte
         "warning_percent": policy.warning_percent,
         "critical_percent": policy.critical_percent,
         "status": status,
-        "accepting_recordings": used_bytes < quota,
+        "accepting_recordings": effective_used < quota,
     }
 
 
