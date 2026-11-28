@@ -72,7 +72,7 @@ def renew_reservation(db:Session,segment_id:str):
     row=db.get(StorageQuotaReservation,segment_id)
     if not row or row.status!="ACTIVE":
         raise HTTPException(409,"quota_reservation_not_active")
-    if row.expires_at<=now:
+    if is_expired(row.expires_at,now):
         row.status="EXPIRED";row.released_at=now;row.updated_at=now;db.commit()
         raise HTTPException(409,"quota_reservation_lease_expired")
     row.expires_at=now+timedelta(hours=2);row.updated_at=now;db.commit()
