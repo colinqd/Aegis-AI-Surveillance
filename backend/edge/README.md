@@ -38,9 +38,9 @@ This phase provides a first API implementation, not a complete production securi
 - Alembic revision `0002_recording_index` adds `recording_segments` and `event_recording_segments`; apply it after `0001_edge_core` before running this version.
 - Successful uploads and idempotent retries upsert a database index containing site/device scope, time range, relative path, byte size, SHA-256, codec, status, protection flag, and retention deadline. The JSON sidecar remains a recovery/debug artifact; PostgreSQL is the query index.
 - `GET /api/v1/sites/{site_id}/devices/{device_id}/recordings?limit=100&offset=0` lists only the authenticated device's indexed recordings.
-- `POST /api/v1/events/{event_id}/recordings` accepts `{"segment_ids":["<UUID>"]}`; it verifies event and segment ownership, creates idempotent links, and marks the segments protected.
+- `POST /api/v1/events/{event_id}/recordings` accepts `{"segment_ids":["<UUID>"]}`; it verifies event and segment ownership and creates idempotent evidence links. INIT-020 applies a site event-retention deadline; the link itself is not an indefinite legal hold.
 - `GET /api/v1/events/{event_id}/recordings` returns the linked segments for an event.
-- `GET /api/v1/storage/retention/preview` lists expired, unprotected, unlinked candidates and their file-existence status. It is preview-only: no endpoint deletes recording files. Event-linked or protected segments are excluded.
+- `GET /api/v1/storage/retention/preview` lists expired candidates not protected by a manual protection flag or active legal hold. Event-linked recordings become eligible after their policy deadline unless a legal hold is active. It is preview-only: no endpoint deletes recording files.
 - `AEGIS_RECORDING_RETENTION_DAYS` defaults to 30 days. This creates a retention deadline; it does not itself authorize deletion. Automatic deletion remains disabled pending a separately reviewed retention policy, audit trail, and recovery strategy.
 
 For multi-device site administration, add a site-admin role and scoped authorization before allowing cross-device listing or retention operations. Device tokens can currently query only their own device's recordings.
@@ -92,7 +92,7 @@ Apply Alembic revision `0005_site_storage_policy` before configuring quotas. A s
 - Quota accounting includes READY, PROTECTED, DELETE_PENDING, TRASHED, and MISSING index entries. Counting missing files conservatively avoids silently freeing quota while storage integrity is unresolved. DELETED entries are excluded.
 - Quota checks serialize on the site policy row where the database supports row locks. Deployments should still monitor upload concurrency and reconcile indexed usage against actual filesystem usage; quota enforcement is based on indexed metadata, not a filesystem scan.
 
-Thresholds are alerts only; this change does not automatically delete or shorten retention. Keep event-protected recordings and the NAS free-space reserve as independent safeguards.
+Thresholds are alerts only; this change does not automatically delete or shorten retention. Keep event-tiered retention, explicit legal holds, manual protection, and the NAS free-space reserve as independent safeguards.
 
 
 ## Upload quota reservations (INIT-019)
