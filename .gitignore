@@ -1,0 +1,40 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+private/
+
+# Surveillance data
+recordings/
+evidence/
+face-data/
+*.mp4
+*.mkv
+*.jpg
+*.jpeg
+*.png
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# PlatformIO
+.pio/
+
+# OS
+.DS_Store
+Thumbs.db
