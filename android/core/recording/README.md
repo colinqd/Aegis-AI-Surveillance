@@ -20,7 +20,7 @@ The service accepts an explicit event marker through `CameraMonitorService.ACTIO
 
 ## Storage quota and retention
 
-`RecordingRetentionWorker` runs every six hours. It enforces a soft 10 GiB local quota and expires unconfigured local recordings after seven days. It never selects PINNED segments or segments whose NAS jobs are pending, uploading, or retrying. When the quota is exceeded, it removes the oldest eligible files first. Deletion is claimed in Room before file removal, and interrupted deletion claims are recovered on the next run. Event-window expiry is not yet implemented, so event-pinned files remain protected until an explicit event-retention policy is added.
+`RecordingRetentionWorker` runs every six hours. It enforces a soft 10 GiB local quota and expires unconfigured local recordings after seven days. It never selects PINNED segments or segments whose NAS jobs are pending, uploading, retrying, or terminally failed. When the quota is exceeded, it removes the oldest eligible files first. Deletion is claimed in Room before file removal, and interrupted deletion claims are recovered on the next run. Event-window expiry is not yet implemented, so event-pinned files remain protected until an explicit event-retention policy is added.
 
 ## NAS upload queue
 
