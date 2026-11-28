@@ -11,12 +11,21 @@ class Settings(BaseSettings):
     enrollment_token_ttl_hours: int = 24
     device_token_ttl_days: int = 90
     max_event_payload_bytes: int = 65536
+    recordings_dir: str = "/var/lib/aegis/recordings"
+    max_recording_bytes: int = 536870912
 
     @field_validator("token_pepper")
     @classmethod
     def validate_pepper(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < 32:
             raise ValueError("AEGIS_TOKEN_PEPPER must contain at least 32 characters")
+        return value
+
+    @field_validator("max_recording_bytes")
+    @classmethod
+    def validate_recording_limit(cls, value: int) -> int:
+        if value < 1_048_576:
+            raise ValueError("AEGIS_MAX_RECORDING_BYTES must be at least 1 MiB")
         return value
 
 
