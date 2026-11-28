@@ -4,6 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
@@ -48,7 +49,11 @@ def enroll(payload: EnrollmentRequest, db: Session = Depends(get_db)):
     )
     grant.consumed_at = now
     db.add(device)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="device_code_already_enrolled")
     db.refresh(device)
     return EnrollmentResponse(device_id=device.id, device_token=raw_token, token_expires_at=expires_at)
 
