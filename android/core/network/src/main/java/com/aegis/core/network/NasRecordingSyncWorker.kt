@@ -15,10 +15,8 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-class NasRecordingSyncWorker(
-    appContext: Context,
-    params: WorkerParameters
-) : CoroutineWorker(appContext, params) {
+class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
+    CoroutineWorker(appContext, params) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.MINUTES)
@@ -30,36 +28,33 @@ class NasRecordingSyncWorker(
         val config = NasSyncConfigStore.load(applicationContext) ?: return@withContext Result.success()
         val database = AegisDatabaseProvider.get(applicationContext)
         val uploadDao = database.recordingUploadDao()
-        val segments = database.recordingSegmentDao()
-        val jobs = uploadDao.due(System.currentTimeMillis(), BATCH_SIZE)
+        val segmentDao = database.recordingSegmentDao()
+        val now = System.currentTimeMillis()
+        uploadDao.recoverInterruptedUploads(now)
+        val jobs = uploadDao.due(now, BATCH_SIZE)
         var shouldRetry = false
 
         for (job in jobs) {
-            val segment = segments.recent(Int.MAX_VALUE).firstOrNull { it.segmentId == job.segmentId }
-                ?: continue
+            val claimedAt = System.currentTimeMillis()
+            if (uploadDao.claimForUpload(job.segmentId, claimedAt, claimedAt + UPLOAD_LEASE_MS) == 0) continue
+            val segment = segmentDao.byId(job.segmentId)
+            if (segment == null) {
+                uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
+                    job.attemptCount + 1, "segment_metadata_missing", Long.MAX_VALUE)
+                continue
+            }
             val file = File(segment.localPath)
             if (!file.isFile || file.length() != segment.sizeBytes) {
-                uploadDao.updateState(
-                    job.segmentId, RecordingUploadJob.STATE_FAILED,
-                    job.attemptCount + 1, "local_file_missing_or_size_mismatch", Long.MAX_VALUE
-                )
+                uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
+                    job.attemptCount + 1, "local_file_missing_or_size_mismatch", Long.MAX_VALUE)
                 continue
             }
 
-            uploadDao.updateState(
-                job.segmentId, RecordingUploadJob.STATE_UPLOADING,
-                job.attemptCount, null, job.nextAttemptAtEpochMs
-            )
-
             val endpoint = config.baseUrl.toHttpUrl().newBuilder()
-                .addPathSegment("api")
-                .addPathSegment("v1")
-                .addPathSegment("sites")
-                .addPathSegment(config.siteId)
-                .addPathSegment("devices")
-                .addPathSegment(config.deviceId)
-                .addPathSegment("recordings")
-                .addPathSegment(job.segmentId)
+                .addPathSegment("api").addPathSegment("v1")
+                .addPathSegment("sites").addPathSegment(config.siteId)
+                .addPathSegment("devices").addPathSegment(config.deviceId)
+                .addPathSegment("recordings").addPathSegment(job.segmentId)
                 .build()
             val request = Request.Builder()
                 .url(endpoint)
@@ -76,18 +71,13 @@ class NasRecordingSyncWorker(
                 client.newCall(request).execute().use { response ->
                     when {
                         response.isSuccessful -> uploadDao.markUploaded(
-                            job.segmentId,
-                            System.currentTimeMillis(),
-                            endpoint.encodedPath
-                        )
+                            job.segmentId, System.currentTimeMillis(), endpoint.encodedPath)
                         response.code == 408 || response.code == 429 || response.code >= 500 -> {
                             scheduleRetry(uploadDao, job, "nas_http_${response.code}")
                             shouldRetry = true
                         }
-                        else -> uploadDao.updateState(
-                            job.segmentId, RecordingUploadJob.STATE_FAILED,
-                            job.attemptCount + 1, "nas_http_${response.code}", Long.MAX_VALUE
-                        )
+                        else -> uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
+                            job.attemptCount + 1, "nas_http_${response.code}", Long.MAX_VALUE)
                     }
                 }
             } catch (error: Exception) {
@@ -105,24 +95,17 @@ class NasRecordingSyncWorker(
     ) {
         val attempts = job.attemptCount + 1
         if (attempts >= MAX_ATTEMPTS) {
-            dao.updateState(
-                job.segmentId, RecordingUploadJob.STATE_FAILED,
-                attempts, reason, Long.MAX_VALUE
-            )
-            return
+            dao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
+                attempts, reason, Long.MAX_VALUE)
+        } else {
+            dao.updateState(job.segmentId, RecordingUploadJob.STATE_RETRY,
+                attempts, reason, System.currentTimeMillis())
         }
-        val delayMs = (INITIAL_BACKOFF_MS * (1L shl attempts.coerceAtMost(10)))
-            .coerceAtMost(MAX_BACKOFF_MS)
-        dao.updateState(
-            job.segmentId, RecordingUploadJob.STATE_RETRY,
-            attempts, reason, System.currentTimeMillis() + delayMs
-        )
     }
 
     companion object {
         private const val BATCH_SIZE = 8
         private const val MAX_ATTEMPTS = 12
-        private const val INITIAL_BACKOFF_MS = 30_000L
-        private const val MAX_BACKOFF_MS = 6L * 60L * 60L * 1000L
+        private const val UPLOAD_LEASE_MS = 10L * 60L * 1000L
     }
 }
