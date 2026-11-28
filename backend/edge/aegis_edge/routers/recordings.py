@@ -10,9 +10,13 @@ from pathlib import Path
 
 import aiofiles
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
-from aegis_edge.models import Device
+from aegis_edge.db import get_db
+from aegis_edge.models import Device, Event, EventRecordingSegment, RecordingSegment
 from aegis_edge.security import authenticate_device
 from aegis_edge.routers.storage import ensure_recordings_storage_ready
 
@@ -34,6 +38,7 @@ async def upload_recording(
     ended_at_ms: int = Header(alias="X-Recording-Ended-At"),
     codec: str = Header(alias="X-Recording-Codec"),
     device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
 ):
     try:
         uuid.UUID(site_id)
@@ -86,6 +91,11 @@ async def upload_recording(
         if target.is_file():
             existing_digest = await _sha256_file(target)
             if hmac.compare_digest(existing_digest, content_sha256.lower()):
+                _upsert_recording_index(
+                    db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
+                    str(target.relative_to(Path(settings.recordings_dir))), target.stat().st_size,
+                    existing_digest, codec,
+                )
                 return {"stored": True, "duplicate": True, "segment_id": segment_id}
             raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
 
@@ -135,6 +145,10 @@ async def upload_recording(
             await output.write(json.dumps(metadata, separators=(",", ":")))
         os.replace(temporary, target)
         os.replace(metadata_tmp, metadata_target)
+        _upsert_recording_index(
+            db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
+            str(target.relative_to(Path(settings.recordings_dir))), byte_count, actual_digest, codec,
+        )
         return {"stored": True, "duplicate": False, "segment_id": segment_id, "size_bytes": byte_count}
     finally:
         temporary.unlink(missing_ok=True)
@@ -151,3 +165,111 @@ async def _sha256_file(path: Path) -> str:
 
 
 LOCK_STALE_SECONDS = 15 * 60
+
+def _upsert_recording_index(
+    db: Session, segment_id: str, site_id: str, device_id: str,
+    started_at: datetime, ended_at: datetime, relative_path: str,
+    size_bytes: int, digest: str, codec: str,
+) -> None:
+    segment = db.get(RecordingSegment, segment_id)
+    if segment is None:
+        segment = RecordingSegment(
+            id=segment_id, site_id=site_id, device_id=device_id,
+            started_at=started_at, ended_at=ended_at, relative_path=relative_path,
+            size_bytes=size_bytes, sha256=digest, codec=codec, status="READY",
+        )
+        db.add(segment)
+    else:
+        if segment.site_id != site_id or segment.device_id != device_id or segment.sha256 != digest:
+            raise HTTPException(status_code=409, detail="recording_index_conflict")
+        segment.relative_path = relative_path
+        segment.size_bytes = size_bytes
+        segment.status = "READY"
+    db.commit()
+
+
+class EventRecordingLinkRequest(BaseModel):
+    segment_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/../../events/{event_id}/recordings", include_in_schema=False)
+def _reserved_event_recording_route():
+    # The event-link endpoint is registered below with an absolute router path.
+    raise HTTPException(status_code=404, detail="not_found")
+
+
+event_recording_router = APIRouter(prefix="/api/v1/events", tags=["recordings"])
+
+
+@event_recording_router.post("/{event_id}/recordings")
+def link_event_recordings(
+    event_id: str,
+    payload: EventRecordingLinkRequest,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    event = db.scalar(select(Event).where(Event.id == event_id, Event.device_id == device.id, Event.site_id == device.site_id))
+    if event is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    if len(set(payload.segment_ids)) != len(payload.segment_ids):
+        raise HTTPException(status_code=422, detail="duplicate_segment_ids")
+    segments = db.scalars(select(RecordingSegment).where(
+        RecordingSegment.id.in_(payload.segment_ids),
+        RecordingSegment.device_id == device.id,
+        RecordingSegment.site_id == device.site_id,
+    )).all()
+    if len(segments) != len(payload.segment_ids):
+        raise HTTPException(status_code=404, detail="recording_segment_not_found")
+    for segment in segments:
+        db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
+        segment.protected = True
+        segment.status = "PROTECTED"
+    db.commit()
+    return {"event_id": event_id, "linked_segment_ids": [s.id for s in segments], "protected": True}
+
+
+@router.get("/{event_id}/recordings")
+def event_recordings(
+    event_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    event = db.scalar(select(Event).where(Event.id == event_id, Event.device_id == device.id, Event.site_id == device.site_id))
+    if event is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    rows = db.execute(
+        select(RecordingSegment).join(EventRecordingSegment, EventRecordingSegment.segment_id == RecordingSegment.id)
+        .where(EventRecordingSegment.event_id == event_id)
+        .order_by(RecordingSegment.started_at)
+    ).scalars().all()
+    return {"event_id": event_id, "recordings": [_recording_summary(s) for s in rows]}
+
+
+@router.get("")
+def list_recordings(
+    site_id: str,
+    device_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    if device.id != device_id or device.site_id != site_id:
+        raise HTTPException(status_code=403, detail="recording_device_scope_mismatch")
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(status_code=422, detail="invalid_pagination")
+    rows = db.scalars(
+        select(RecordingSegment).where(
+            RecordingSegment.site_id == site_id, RecordingSegment.device_id == device_id
+        ).order_by(RecordingSegment.started_at.desc()).limit(limit).offset(offset)
+    ).all()
+    return {"recordings": [_recording_summary(s) for s in rows], "limit": limit, "offset": offset}
+
+
+def _recording_summary(segment: RecordingSegment) -> dict:
+    return {
+        "segment_id": segment.id, "started_at": segment.started_at.isoformat(),
+        "ended_at": segment.ended_at.isoformat(), "size_bytes": segment.size_bytes,
+        "sha256": segment.sha256, "codec": segment.codec, "status": segment.status,
+        "protected": segment.protected, "retention_until": segment.retention_until.isoformat() if segment.retention_until else None,
+    }
