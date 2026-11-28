@@ -25,7 +25,7 @@ def test_storage_status_reports_capacity_for_authenticated_device(tmp_path, monk
             min_recordings_free_bytes=1024,
         ),
     )
-    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: os.statvfs_result((4096, 100, 80, 80, 80, 0, 0, 0, 0, 255)))
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: SimpleNamespace(total=4096, used=1024, free=3072))
     app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
         id=device_id, site_id=site_id
     )
