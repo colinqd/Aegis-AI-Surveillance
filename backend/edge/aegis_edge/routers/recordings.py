@@ -90,7 +90,17 @@ async def upload_recording(
             raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
 
         minimum_free = getattr(settings, "min_recordings_free_bytes", 0)
-        if shutil.disk_usage(directory).free < minimum_free:
+        declared_length = request.headers.get("content-length")
+        try:
+            expected_bytes = int(declared_length) if declared_length is not None else settings.max_recording_bytes
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid_content_length")
+        if expected_bytes < 0:
+            raise HTTPException(status_code=400, detail="invalid_content_length")
+        if expected_bytes > settings.max_recording_bytes:
+            raise HTTPException(status_code=413, detail="recording_too_large")
+        free_bytes = shutil.disk_usage(directory).free
+        if free_bytes - expected_bytes < minimum_free:
             raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
 
         digest = hashlib.sha256()
