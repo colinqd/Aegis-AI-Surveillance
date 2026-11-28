@@ -22,6 +22,7 @@ from aegis_edge.models import (
 from aegis_edge.security import authenticate_device
 from aegis_edge.routers.storage import ensure_recordings_storage_ready
 from aegis_edge.storage_reservations import adjust_reservation, release_reservation, renew_reservation, reserve_quota
+from aegis_edge.retention_policy import event_retention_deadline
 
 router = APIRouter(
     prefix="/api/v1/sites/{site_id}/devices/{device_id}/recordings",
@@ -274,13 +275,20 @@ def link_event_recordings(
         raise HTTPException(status_code=404, detail="recording_segment_not_found")
     for segment in segments:
         if segment.status not in {"READY", "PROTECTED"}:
-            raise HTTPException(status_code=409, detail="recording_segment_not_available_for_protection")
+            raise HTTPException(status_code=409, detail="recording_segment_not_available_for_link")
         if db.get(EventRecordingSegment, {"event_id": event_id, "segment_id": segment.id}) is None:
             db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
-        segment.protected = True
-        segment.status = "PROTECTED"
+        deadline = event_retention_deadline(db, event)
+        if segment.retention_until is None or segment.retention_until < deadline:
+            segment.retention_until = deadline
+        # Event association extends retention; it is not an indefinite legal hold.
     db.commit()
-    return {"event_id": event_id, "linked_segment_ids": [s.id for s in segments], "protected": True}
+    return {
+        "event_id": event_id,
+        "linked_segment_ids": [s.id for s in segments],
+        "retention_until": max((s.retention_until for s in segments if s.retention_until), default=None),
+        "protection": "retention_policy",
+    }
 
 
 @router.get("")
