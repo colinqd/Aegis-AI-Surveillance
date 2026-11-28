@@ -17,14 +17,13 @@ def test_central_payload_uses_scalar_allowlist_only():
         started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
         ended_at=None,
         metadata_json={
-            "summary": "Person detected",
+            "summary": {"nested": "must-not-escape"},
             "zone": "front-door",
             "object_class": "person",
             "duration_seconds": 4.5,
             "face_embedding": [0.1, 0.2, 0.3],
             "recording_path": "/nas/private/video.mp4",
             "summary_extra": {"private": "must-not-escape"},
-            "summary": {"nested": "must-not-escape"},
         },
     )
     payload = central_payload(event)
