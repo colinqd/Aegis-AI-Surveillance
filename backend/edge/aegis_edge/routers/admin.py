@@ -15,7 +15,7 @@ from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
 from aegis_edge.legal_hold import place_hold, release_hold
 from aegis_edge.models import (
-    RecordingLegalHold, RecordingSegment, SiteAdminAuditEvent, SiteEventRetentionPolicy,
+    RecordingLegalHold, RecordingRetentionAudit, RecordingSegment, SiteAdminAuditEvent, SiteCapacitySnapshot, SiteEventRetentionPolicy,
     SiteEventRetentionPolicyAudit, SiteStoragePolicy, SiteStoragePolicyAudit,
     SiteUser, StorageQuotaReservation,
 )
@@ -64,6 +64,31 @@ class LegalHoldRelease(BaseModel):
     reason: str = Field(min_length=3, max_length=4000)
 
 
+
+def _capacity_history(db: Session, site_id: str, limit: int) -> list[dict]:
+    rows = db.scalars(select(SiteCapacitySnapshot).where(
+        SiteCapacitySnapshot.site_id == site_id
+    ).order_by(SiteCapacitySnapshot.sampled_at.desc()).limit(limit)).all()
+    return [{
+        "sampled_at": row.sampled_at, "volume_total_bytes": row.volume_total_bytes,
+        "volume_used_bytes": row.volume_used_bytes, "volume_free_bytes": row.volume_free_bytes,
+        "indexed_recording_bytes": row.indexed_recording_bytes,
+        "reserved_bytes": row.reserved_bytes, "quota_bytes": row.quota_bytes,
+        "quota_enabled": row.quota_enabled,
+    } for row in reversed(rows)]
+
+
+@router.get("/capacity-history")
+def site_capacity_history(
+    site_id: str,
+    limit: int = Query(default=30, ge=1, le=500),
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    return {"site_id": site_id, "snapshots": _capacity_history(db, site_id, limit)}
+
+
 @router.get("/storage")
 def admin_storage_dashboard(
     site_id: str,
@@ -100,7 +125,7 @@ def admin_storage_dashboard(
             {"status": status, "count": count, "size_bytes": int(size or 0)}
             for status, count, size in counts
         ],
-        "capacity_history": {"available": False, "reason": "historical_snapshots_not_yet_collected"},
+        "capacity_history": {"available": True, "snapshots": _capacity_history(db, site_id, 30)},
         "sampled_at": now.isoformat(),
     }
 
@@ -369,6 +394,26 @@ def revoke_site_user(
         _audit(db, user, "SITE_USER_REVOKED", "site_user", target.id, {"role": target.role})
         db.commit()
     return {"user_id": target.id, "revoked": target.revoked}
+
+
+
+@router.get("/recording-audit")
+def list_recording_audit(
+    site_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: SiteUser = Depends(require_site_roles("site_admin")),
+    db: Session = Depends(get_db),
+):
+    _scope(site_id, user)
+    rows = db.scalars(select(RecordingRetentionAudit).where(
+        RecordingRetentionAudit.site_id == site_id
+    ).order_by(RecordingRetentionAudit.id.desc()).offset(offset).limit(limit)).all()
+    return {"site_id": site_id, "entries": [{
+        "id": row.id, "segment_id": row.segment_id, "device_id": row.device_id,
+        "action": row.action, "original_path": row.original_path,
+        "trash_path": row.trash_path, "details": row.details, "created_at": row.created_at,
+    } for row in rows]}
 
 
 @router.get("/audit")
