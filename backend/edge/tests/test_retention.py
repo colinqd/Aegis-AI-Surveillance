@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from aegis_edge.db import Base
-from aegis_edge.models import RecordingSegment, RecordingRetentionAudit
+from aegis_edge.models import Event, EventRecordingSegment, RecordingSegment, RecordingRetentionAudit
 from aegis_edge.retention import execute_retention, recover_pending, retention_preview
 
 
@@ -115,5 +115,32 @@ def test_retention_rejects_path_traversal(tmp_path):
                 assert False, "expected path traversal rejection"
             except ValueError as exc:
                 assert str(exc) == "recording_path_outside_storage_root"
+    finally:
+        engine.dispose()
+
+
+def test_event_link_blocks_retention_even_without_protected_flag(tmp_path):
+    engine, factory = _database()
+    now = datetime.now(timezone.utc)
+    try:
+        with factory() as db:
+            segment, source = _segment(db, tmp_path)
+            event_id = str(uuid4())
+            db.add(Event(
+                id=event_id, site_id=segment.site_id, device_id=segment.device_id,
+                idempotency_key=str(uuid4()), event_type="person_detected",
+                severity="high", confidence=0.95,
+                started_at=segment.started_at, ended_at=segment.ended_at,
+                metadata_json={},
+            ))
+            db.add(EventRecordingSegment(event_id=event_id, segment_id=segment.id))
+            segment.protected = False
+            db.commit()
+
+            assert retention_preview(db, tmp_path, now)["candidate_count"] == 0
+            result = execute_retention(db, tmp_path, now, grace_days=7)
+            assert result["moved_to_trash"] == 0
+            assert source.exists()
+            assert segment.status == "READY"
     finally:
         engine.dispose()
