@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from aegis_edge.db import Base
-from aegis_edge.models import Event, EventRecordingSegment, RecordingSegment, RecordingRetentionAudit
+from aegis_edge.models import Event, EventRecordingSegment, RecordingLegalHold, RecordingSegment, RecordingRetentionAudit
 from aegis_edge.retention import execute_retention, recover_pending, retention_preview
 
 
@@ -142,5 +142,51 @@ def test_event_link_blocks_retention_even_without_protected_flag(tmp_path):
             assert result["moved_to_trash"] == 0
             assert source.exists()
             assert segment.status == "READY"
+    finally:
+        engine.dispose()
+
+
+
+def test_active_legal_hold_blocks_trash_and_release_requires_audited_reason(tmp_path):
+    from aegis_edge.legal_hold import place_hold, release_hold
+
+    engine, factory = _database()
+    now = datetime.now(timezone.utc)
+    try:
+        with factory() as db:
+            segment, source = _segment(db, tmp_path)
+            hold = place_hold(db, segment_id=segment.id, actor="operator-a", reason="incident review")
+            assert retention_preview(db, tmp_path, now)["candidate_count"] == 0
+            assert execute_retention(db, tmp_path, now, grace_days=7)["moved_to_trash"] == 0
+            assert source.exists()
+            try:
+                release_hold(db, hold_id=hold.id, actor="operator-b", reason=" ")
+                assert False, "empty release reason must fail"
+            except ValueError as exc:
+                assert str(exc) == "actor_and_release_reason_required"
+            released = release_hold(db, hold_id=hold.id, actor="operator-b", reason="investigation closed")
+            assert released.released_at is not None
+            assert released.released_by == "operator-b"
+            assert released.release_reason == "investigation closed"
+            actions = [row.action for row in db.query(RecordingRetentionAudit).filter_by(segment_id=segment.id).all()]
+            assert "LEGAL_HOLD_PLACED" in actions
+            assert "LEGAL_HOLD_RELEASED" in actions
+    finally:
+        engine.dispose()
+
+
+def test_event_link_no_longer_creates_indefinite_hold(tmp_path):
+    engine, factory = _database()
+    now = datetime.now(timezone.utc)
+    try:
+        with factory() as db:
+            segment, source = _segment(db)
+            db.add(Event(
+                id=str(uuid4()), site_id=segment.site_id, device_id=segment.device_id,
+                idempotency_key=str(uuid4()), event_type="person_detected", severity="high",
+                confidence=0.95, started_at=now, ended_at=now, metadata_json={},
+            ))
+            db.commit()
+            assert retention_preview(db, tmp_path, now)["candidate_count"] == 1
     finally:
         engine.dispose()
