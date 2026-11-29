@@ -11,7 +11,7 @@ os.environ.setdefault("AEGIS_TOKEN_PEPPER", "test-pepper-with-at-least-32-charac
 
 from aegis_edge.db import Base, get_db
 from aegis_edge.main import app
-from aegis_edge.models import SiteAdminAuditEvent, SiteCapacitySnapshot, SiteStoragePolicy, SiteStoragePolicyAudit, SiteUser
+from aegis_edge.models import (Device, Event, EventRecordingSegment, RecordingSegment, SiteAdminAuditEvent, SiteCapacitySnapshot, SiteStoragePolicy, SiteStoragePolicyAudit, SiteUser)
 from aegis_edge.security import authenticate_site_user, token_digest
 
 
@@ -165,5 +165,69 @@ def test_current_site_identity_rejects_cross_site_access():
         response = client.get(f"/api/v1/admin/sites/{other_site}/me")
         assert response.status_code == 403
         assert response.json()["detail"] == "site_scope_mismatch"
+    finally:
+        _clear(engine)
+
+
+def test_site_event_timeline_returns_scoped_events_and_linked_recordings():
+    from datetime import datetime, timezone
+
+    site_id, other_site = str(uuid4()), str(uuid4())
+    viewer = SimpleNamespace(id=str(uuid4()), site_id=site_id, role="viewer")
+    client, factory, engine = _client_for(viewer)
+    now = datetime.now(timezone.utc)
+    device_id, other_device_id = str(uuid4()), str(uuid4())
+    event_id, other_event_id = str(uuid4()), str(uuid4())
+    segment_id = str(uuid4())
+    try:
+        with factory() as db:
+            db.add_all([
+                Device(id=device_id, site_id=site_id, device_code="camera-main",
+                    name="Main Camera", platform="android", app_version="1.0",
+                    capabilities={}, token_hash="a" * 64, token_expires_at=now),
+                Device(id=other_device_id, site_id=other_site, device_code="camera-other",
+                    name="Other Camera", platform="android", app_version="1.0",
+                    capabilities={}, token_hash="b" * 64, token_expires_at=now),
+            ])
+            db.flush()
+            db.add_all([
+                Event(id=event_id, site_id=site_id, device_id=device_id,
+                    idempotency_key="evt-main", event_type="fall_detected",
+                    severity="critical", confidence=0.97, started_at=now,
+                    metadata_json={"summary": "Possible fall", "private_template": "must-not-leak"}),
+                Event(id=other_event_id, site_id=other_site, device_id=other_device_id,
+                    idempotency_key="evt-other", event_type="person_detected",
+                    severity="critical", started_at=now),
+                RecordingSegment(id=segment_id, site_id=site_id, device_id=device_id,
+                    started_at=now, ended_at=now, relative_path="site/camera/segment.mp4",
+                    size_bytes=1234, sha256="c" * 64, codec="h264", status="READY"),
+            ])
+            db.flush()
+            db.add(EventRecordingSegment(event_id=event_id, segment_id=segment_id))
+            db.commit()
+        response = client.get(f"/api/v1/admin/sites/{site_id}/events?limit=10&severity=critical")
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["total"] == 1
+        assert len(payload["events"]) == 1
+        item = payload["events"][0]
+        assert item["event_id"] == event_id
+        assert item["summary"] == "Possible fall"
+        assert len(item["recording_segments"]) == 1
+        assert item["recording_segments"][0]["segment_id"] == segment_id
+        assert "private_template" not in response.text
+        other = client.get(f"/api/v1/admin/sites/{other_site}/events")
+        assert other.status_code == 403
+    finally:
+        _clear(engine)
+
+
+def test_site_event_timeline_rejects_invalid_time_range():
+    site_id = str(uuid4())
+    viewer = SimpleNamespace(id=str(uuid4()), site_id=site_id, role="viewer")
+    client, factory, engine = _client_for(viewer)
+    try:
+        response = client.get(f"/api/v1/admin/sites/{site_id}/events?from_at=2026-11-29T12:00:00Z&to_at=2026-11-29T11:00:00Z")
+        assert response.status_code == 422
     finally:
         _clear(engine)

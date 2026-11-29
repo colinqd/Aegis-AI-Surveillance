@@ -16,7 +16,7 @@ from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
 from aegis_edge.legal_hold import place_hold, release_hold
 from aegis_edge.models import (
-    RecordingLegalHold, RecordingRetentionAudit, RecordingSegment, SiteAdminAuditEvent, SiteCapacitySnapshot, SiteEventRetentionPolicy,
+    Event, EventRecordingSegment, RecordingLegalHold, RecordingRetentionAudit, RecordingSegment, SiteAdminAuditEvent, SiteCapacitySnapshot, SiteEventRetentionPolicy,
     SiteEventRetentionPolicyAudit, SiteStoragePolicy, SiteStoragePolicyAudit,
     SiteUser, StorageQuotaReservation,
 )
@@ -272,6 +272,68 @@ def list_site_recordings(
                 "integrity_status": seg.integrity_status,
                 "has_active_legal_hold": bool(held),
             } for seg, held in rows]}
+
+
+
+@router.get("/events")
+def list_site_events(
+    site_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    severity: str | None = Query(default=None, pattern="^(info|low|medium|high|critical)$"),
+    event_type: str | None = Query(default=None, min_length=1, max_length=64),
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Read a site-scoped event timeline and its linked recording metadata."""
+    _scope(site_id, user)
+    if from_at is not None and to_at is not None and from_at > to_at:
+        raise HTTPException(status_code=422, detail="from_at_after_to_at")
+    filters = [Event.site_id == site_id]
+    if severity:
+        filters.append(Event.severity == severity)
+    if event_type:
+        filters.append(Event.event_type == event_type)
+    if from_at is not None:
+        filters.append(Event.started_at >= from_at)
+    if to_at is not None:
+        filters.append(Event.started_at <= to_at)
+    total = db.scalar(select(func.count(Event.id)).where(*filters)) or 0
+    events = db.scalars(
+        select(Event).where(*filters)
+        .order_by(Event.started_at.desc(), Event.id.desc())
+        .offset(offset).limit(limit)
+    ).all()
+    event_ids = [event.id for event in events]
+    linked: dict[str, list[dict]] = {event_id: [] for event_id in event_ids}
+    if event_ids:
+        links = db.execute(
+            select(EventRecordingSegment.event_id, RecordingSegment)
+            .join(RecordingSegment, RecordingSegment.id == EventRecordingSegment.segment_id)
+            .where(EventRecordingSegment.event_id.in_(event_ids), RecordingSegment.site_id == site_id)
+            .order_by(RecordingSegment.started_at)
+        ).all()
+        for event_id, segment in links:
+            linked[event_id].append({
+                "segment_id": segment.id, "started_at": segment.started_at,
+                "ended_at": segment.ended_at, "size_bytes": segment.size_bytes,
+                "status": segment.status, "integrity_status": segment.integrity_status,
+            })
+    items = []
+    for event in events:
+        metadata = event.metadata_json if isinstance(event.metadata_json, dict) else {}
+        summary = metadata.get("summary")
+        items.append({
+            "event_id": event.id, "device_id": event.device_id,
+            "event_type": event.event_type, "severity": event.severity,
+            "confidence": event.confidence, "started_at": event.started_at,
+            "ended_at": event.ended_at,
+            "summary": summary[:240] if isinstance(summary, str) else None,
+            "recording_segments": linked[event.id],
+        })
+    return {"site_id": site_id, "total": total, "limit": limit, "offset": offset, "events": items}
 
 
 @router.get("/retention/preview")
