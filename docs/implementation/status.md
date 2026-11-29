@@ -76,3 +76,21 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 - [ ] React/Tauri management UI, OIDC/SSO + MFA, token rotation, approval workflow and external immutable audit export remain outstanding.
 - [ ] PostgreSQL multi-session RBAC, legal-hold race and policy update concurrency tests remain outstanding.
 - [ ] INIT-021 Edge API and Android CI validation for final branch head is pending.
+
+
+## INIT-022 Web Management Console
+
+- [x] React + TypeScript + Vite console scaffold under `web-admin/`.
+- [x] Overview: physical volume, site quota, recording index/status and capacity summary.
+- [x] Recordings: paginated site-wide metadata, integrity state, active Legal Hold indicator, hold placement and read-only retention preview.
+- [x] Retention: event/severity policy editor and per-site storage quota editor; no arbitrary retention or quota defaults are imposed.
+- [x] Legal Holds: active/history list; Site Admin-only release requires a reason and server-side audit.
+- [x] Administration: Site Admin-only user creation/revocation and audit log; newly issued token is shown once in the active browser session.
+- [x] Browser bearer credentials are memory-only; no localStorage/sessionStorage persistence, cookies omitted, no media download or physical-delete UI.
+- [x] Added authenticated `GET /api/v1/admin/sites/{site_id}/me` so UI role gating is derived from the server-authenticated identity rather than a browser-selected role; site scope is enforced.
+- [x] Added API tests for identity response and cross-site rejection.
+- [x] Added Web Admin CI workflow and deployment/security notes.
+- [ ] Frontend build/CI validation and final Edge API CI for INIT-022 head pending.
+- [ ] Same-origin HTTPS reverse proxy deployment, OIDC/SSO + MFA, approval workflow, browser session renewal and production usability testing remain follow-up work.
+
+The console is a functional API-backed first release, not a production SSO portal. The UI role is informational only; Edge API RBAC remains authoritative for every request. No NAS or camera hardware deployment was performed in this phase.
