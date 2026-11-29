@@ -145,3 +145,9 @@ The console is a functional API-backed first release, not a production SSO porta
 - The previously green CI baseline remains 4bf9fb410c9bfd7027cc655ad6bd6c5afd33cb25e. It does not validate the INIT-024 dependency upgrades and NAS deployment changes.
 - README now accurately states that the lockfile is missing and npm install is temporary. No package-lock.json exists in the branch tree.
 - Preflight/acceptance Bash scripts were syntax-checked locally and the Compose YAML was parsed locally; live Docker daemon, Caddy config, DNS/TLS, Edge API credentials and NAS deployment have not been validated.
+
+
+### INIT-024 deployment review follow-up
+- Corrected the Compose healthcheck after review: probing the hostname-based HTTPS site through plain HTTP at `127.0.0.1:80` was not a reliable match for the configured Caddy virtual host and could interact with automatic HTTP-to-HTTPS behavior.
+- Added an explicit `http://127.0.0.1:8080` health-only listener in Caddy and changed the container healthcheck to use it. The listener is bound to container loopback and port 8080 is not published; the public HTTPS `/healthz` endpoint remains for external checks.
+- Runtime validation of this Caddy listener and Compose healthcheck is still pending Docker/Caddy execution on the latest branch head.
