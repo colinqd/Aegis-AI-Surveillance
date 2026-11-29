@@ -9,7 +9,7 @@ const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
 type API=ReturnType<typeof apiClient>;
 function Login({done}:{done:(s:Session)=>void}){
- const [url,U]=useState(import.meta.env.VITE_AEGIS_API_URL??""),[site,S]=useState(""),[uid,I]=useState(""),[token,T]=useState(""),[role,R]=useState<Role>("viewer"),[err,E]=useState("");
+ const [url,U]=useState(import.meta.env.VITE_AEGIS_API_URL??""),[site,S]=useState(""),[uid,I]=useState(""),[token,T]=useState(""),[err,E]=useState("");
  return <main className="login"><form className="login-card" onSubmit={e=>{e.preventDefault();if(!site.trim()||!uid.trim()||!token.trim()){E("请完整填写站点、用户和令牌。");return;}done({baseUrl:url.trim(),siteId:site.trim(),userId:uid.trim(),token:token.trim(),role:"viewer"});}}>
  <div className="mark">A</div><p className="eyebrow">AEGIS · EDGE MANAGEMENT</p><h1>站点管理控制台</h1><p className="muted">令牌仅保存在当前页面内存中。刷新或退出后需要重新输入。</p>
  <label>Edge API Base URL<input value={url} onChange={e=>U(e.target.value)} placeholder="同源部署可留空"/></label><label>Site ID<input value={site} onChange={e=>S(e.target.value)} required/></label><label>Site User ID<input value={uid} onChange={e=>I(e.target.value)} required/></label><label>Access Token<input type="password" autoComplete="off" value={token} onChange={e=>T(e.target.value)} required/></label>{err&&<p className="error">{err}</p>}<button className="primary full">连接站点</button></form></main>;
