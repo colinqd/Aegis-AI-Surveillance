@@ -129,3 +129,12 @@ The console is a functional API-backed first release, not a production SSO porta
 - [ ] Re-run dependency audit against the generated lockfile and confirm zero High/Critical findings. Public advisories identify patched Vitest lines (Vitest 5.1.2) and Vite security fixes; actual post-upgrade npm audit remains unverified.
 - [ ] Live NAS Compose deployment, public ACME or trusted internal CA issuance, role-based acceptance using live credentials, PostgreSQL deployment review and restore drill remain outstanding.
 - [ ] Keep PR #1 Draft and do not merge until a lockfile is committed, CI is green on the final head, and a staging NAS acceptance run is recorded.
+
+
+### INIT-024 validation status at commit 4c06527
+- The previous verified baseline is commit `4bf9fb410c9bfd7027cc655ad6bd6c5afd33cb25e`: Web Admin tests/build, Docker image and Caddy validation passed; Edge API CI passed (40 tests on a later source-equivalent run) and Android Debug APK assembly passed.
+- INIT-024 upgrades and new deployment scripts are committed, but they are not yet CI-verified. GitHub Actions runs on subsequent heads returned failed jobs with `steps=null`, no runner logs and no downloadable artifacts. This is an Actions execution blocker; it does not establish whether the new dependency tree builds or fails.
+- `package-lock.json` is still absent. The README was corrected to use `npm install` temporarily and to prohibit claiming `npm ci` reproducibility until a lockfile is generated, reviewed and committed.
+- The npm package versions have been bumped and the CI High/Critical audit gate is configured, but post-upgrade `npm audit` has not successfully run; zero advisories must not be claimed.
+- NAS Compose, preflight and role acceptance scripts are committed. Bash syntax was checked locally and the Compose YAML was parsed locally; Docker Compose/Caddy runtime validation after INIT-024 and live NAS deployment remain outstanding.
+- PR #1 remains Open/Draft and is not merged.
