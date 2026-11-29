@@ -138,3 +138,10 @@ The console is a functional API-backed first release, not a production SSO porta
 - The npm package versions have been bumped and the CI High/Critical audit gate is configured, but post-upgrade `npm audit` has not successfully run; zero advisories must not be claimed.
 - NAS Compose, preflight and role acceptance scripts are committed. Bash syntax was checked locally and the Compose YAML was parsed locally; Docker Compose/Caddy runtime validation after INIT-024 and live NAS deployment remain outstanding.
 - PR #1 remains Open/Draft and is not merged.
+
+### INIT-024 final-head CI observation — 9ce97427827a0f79055b7c2fcf0d85c4b1bd7a44
+- Web Admin CI, Dependency Audit, Edge API CI and Android CI were all triggered for this PR head.
+- All four returned failure before any job steps were reported (steps=null); downloading their job logs returns a missing-log/404 response. No package installation, audit, build, tests, Docker/Compose validation or Android assembly result is available for this head.
+- The previously green CI baseline remains 4bf9fb410c9bfd7027cc655ad6bd6c5afd33cb25e. It does not validate the INIT-024 dependency upgrades and NAS deployment changes.
+- README now accurately states that the lockfile is missing and npm install is temporary. No package-lock.json exists in the branch tree.
+- Preflight/acceptance Bash scripts were syntax-checked locally and the Compose YAML was parsed locally; live Docker daemon, Caddy config, DNS/TLS, Edge API credentials and NAS deployment have not been validated.
