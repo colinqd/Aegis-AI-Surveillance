@@ -10,14 +10,15 @@ const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
 type API=ReturnType<typeof apiClient>;
 function Login({done}:{done:(s:Session)=>void}){
  const [url,U]=useState(import.meta.env.VITE_AEGIS_API_URL??""),[site,S]=useState(""),[uid,I]=useState(""),[token,T]=useState(""),[role,R]=useState<Role>("viewer"),[err,E]=useState("");
- return <main className="login"><form className="login-card" onSubmit={e=>{e.preventDefault();if(!site.trim()||!uid.trim()||!token.trim()){E("请完整填写站点、用户和令牌。");return;}done({baseUrl:url.trim(),siteId:site.trim(),userId:uid.trim(),token:token.trim(),role});}}>
+ return <main className="login"><form className="login-card" onSubmit={e=>{e.preventDefault();if(!site.trim()||!uid.trim()||!token.trim()){E("请完整填写站点、用户和令牌。");return;}done({baseUrl:url.trim(),siteId:site.trim(),userId:uid.trim(),token:token.trim(),role:"viewer"});}}>
  <div className="mark">A</div><p className="eyebrow">AEGIS · EDGE MANAGEMENT</p><h1>站点管理控制台</h1><p className="muted">令牌仅保存在当前页面内存中。刷新或退出后需要重新输入。</p>
- <label>Edge API Base URL<input value={url} onChange={e=>U(e.target.value)} placeholder="同源部署可留空"/></label><label>Site ID<input value={site} onChange={e=>S(e.target.value)} required/></label><label>Site User ID<input value={uid} onChange={e=>I(e.target.value)} required/></label><label>Access Token<input type="password" autoComplete="off" value={token} onChange={e=>T(e.target.value)} required/></label><label>界面角色（仅控制显示）<select value={role} onChange={e=>R(e.target.value as Role)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="site_admin">Site Admin</option></select></label>{err&&<p className="error">{err}</p>}<button className="primary full">连接站点</button></form></main>;
+ <label>Edge API Base URL<input value={url} onChange={e=>U(e.target.value)} placeholder="同源部署可留空"/></label><label>Site ID<input value={site} onChange={e=>S(e.target.value)} required/></label><label>Site User ID<input value={uid} onChange={e=>I(e.target.value)} required/></label><label>Access Token<input type="password" autoComplete="off" value={token} onChange={e=>T(e.target.value)} required/></label>{err&&<p className="error">{err}</p>}<button className="primary full">连接站点</button></form></main>;
 }
 function App(){
  const [session,setSession]=useState<Session|null>(null),[page,setPage]=useState<Page>("overview"),[err,setErr]=useState(""),[notice,setNotice]=useState("");
  const api=useMemo(()=>session?apiClient(session):null,[session]);
  const fail=(e:unknown)=>setErr(e instanceof ApiError?e.message:e instanceof Error?e.message:"请求失败");
+ useEffect(()=>{if(!api||!session)return;let live=true;api.get<{role:Role}>(api.site("/me")).then(me=>{if(live)setSession(old=>old&&old.role!==me.role?{...old,role:me.role}:old);}).catch(fail);return()=>{live=false;};},[api]);
  const ok=(s:string)=>{setNotice(s);setErr("");};
  if(!session||!api)return <Login done={setSession}/>;
  return <div className="shell"><aside className="sidebar"><div className="brand"><span className="mark small">A</span><div><b>AEGIS</b><small>EDGE CONSOLE</small></div></div><div className="site-chip">● SITE <code>{session.siteId.slice(0,8)}…</code></div><nav>{(Object.keys(labels) as Page[]).map(p=><button key={p} className={page===p?"nav active":"nav"} onClick={()=>{setPage(p);setErr("");setNotice("");}}>{labels[p]}</button>)}</nav><div className="side-bottom"><span className="tag">{session.role}</span><button className="link" onClick={()=>setSession(null)}>退出连接</button></div></aside>
