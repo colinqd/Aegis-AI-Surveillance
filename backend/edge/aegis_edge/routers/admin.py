@@ -73,6 +73,23 @@ class LegalHoldRelease(BaseModel):
 
 
 
+
+@router.get("/me")
+def current_site_user(
+    site_id: str,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+):
+    """Return the authenticated site identity; never trust a browser-selected role."""
+    _scope(site_id, user)
+    return {
+        "user_id": user.id,
+        "site_id": user.site_id,
+        "email": user.email,
+        "display_name": user.display_name,
+        "role": user.role,
+        "expires_at": user.expires_at,
+    }
+
 def _capacity_history(db: Session, site_id: str, limit: int) -> list[dict]:
     rows = db.scalars(select(SiteCapacitySnapshot).where(
         SiteCapacitySnapshot.site_id == site_id
