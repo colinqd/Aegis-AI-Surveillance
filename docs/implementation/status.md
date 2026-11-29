@@ -94,3 +94,16 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 - [ ] Same-origin HTTPS reverse proxy deployment, OIDC/SSO + MFA, approval workflow, browser session renewal and production usability testing remain follow-up work.
 
 The console is a functional API-backed first release, not a production SSO portal. The UI role is informational only; Edge API RBAC remains authoritative for every request. No NAS or camera hardware deployment was performed in this phase.
+
+
+## INIT-023 Web Console hardening and NAS deployment preparation
+
+- [x] Added site-scoped read-only event timeline API with bounded pagination, severity/event-type/time filters, recording associations and summary allowlist.
+- [x] Added API test coverage for event-to-recording association, site isolation, metadata minimization and invalid time ranges.
+- [x] Added capacity history trend chart using the existing trusted snapshot collector API; no synthetic samples or arbitrary defaults.
+- [x] Added automated role-capability and trend-projection unit tests.
+- [x] Added Playwright browser smoke tests for authenticated overview, capacity chart, event timeline and Viewer role gating; test API is mocked.
+- [x] Added 30-minute inactivity logout and immediate memory-session clearing on HTTP 401; bearer token remains non-persistent.
+- [x] Added a multi-stage Caddy container image for same-origin HTTPS static hosting and `/api/*` reverse proxy.
+- [x] Added NAS deployment, TLS, capacity-scheduler, backup/restore and role acceptance runbook.
+- [ ] Live NAS deployment, real browser/API end-to-end tests, PostgreSQL multi-process contention tests, external identity federation/MFA and physical restore drill remain outstanding.
