@@ -90,7 +90,7 @@ Per-site quotas are opt-in and are not retroactively assigned to sites. The capa
 - [x] Added authenticated `GET /api/v1/admin/sites/{site_id}/me` so UI role gating is derived from the server-authenticated identity rather than a browser-selected role; site scope is enforced.
 - [x] Added API tests for identity response and cross-site rejection.
 - [x] Added Web Admin CI workflow and deployment/security notes.
-- [ ] Frontend build/CI validation and final Edge API CI for INIT-022 head pending.
+- [x] INIT-022 Edge API CI: compileall passed; 38 tests passed, 1 warning (workflow run 46218511522).\n- [x] Web Admin CI: TypeScript type-check and Vite production build passed (workflow run 46218511532).\n- [ ] Android CI for the same head is still assembling the debug APK (workflow run 46218511513).
 - [ ] Same-origin HTTPS reverse proxy deployment, OIDC/SSO + MFA, approval workflow, browser session renewal and production usability testing remain follow-up work.
 
 The console is a functional API-backed first release, not a production SSO portal. The UI role is informational only; Edge API RBAC remains authoritative for every request. No NAS or camera hardware deployment was performed in this phase.
