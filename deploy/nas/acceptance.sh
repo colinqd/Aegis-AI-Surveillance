@@ -7,11 +7,11 @@ set -euo pipefail
 : "${AEGIS_SITE_USER_TOKEN:?Set AEGIS_SITE_USER_TOKEN}"
 : "${AEGIS_EXPECTED_ROLE:?Set AEGIS_EXPECTED_ROLE to viewer, operator, or site_admin}"
 
+umask 077
 BASE_URL="https://${AEGIS_HOSTNAME}"
 AUTH_FILE="$(mktemp)"
 HEADERS_FILE="$(mktemp)"
 BODY_FILE="$(mktemp)"
-umask 077
 cleanup() { rm -f "$AUTH_FILE" "$HEADERS_FILE" "$BODY_FILE"; }
 trap cleanup EXIT
 
