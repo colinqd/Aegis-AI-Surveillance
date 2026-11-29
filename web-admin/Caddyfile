@@ -1,6 +1,13 @@
 {
  email {$ACME_EMAIL}
 }
+
+# Container-local health probe. This listener is loopback-only and is not published.
+http://127.0.0.1:8080 {
+ header Cache-Control "no-store"
+ respond /healthz "ok" 200
+}
+
 {$AEGIS_HOSTNAME} {
  {$AEGIS_TLS_DIRECTIVE}
  encode zstd gzip
