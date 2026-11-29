@@ -24,4 +24,4 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: docker build -t aegis-web-admin:ci .
-      - run: docker run --rm -e AEGIS_HOSTNAME=console.example.test -e ACME_EMAIL=ops@example.test -e AEGIS_EDGE_UPSTREAM=edge-api:8080 aegis-web-admin:ci caddy validate --config /etc/caddy/Caddyfile
+      - run: docker run --rm -e AEGIS_HOSTNAME=console.example.test -e ACME_EMAIL=ops@example.test -e AEGIS_EDGE_UPSTREAM=edge-api:8080 aegis-web-admin:ci validate --config /etc/caddy/Caddyfile
