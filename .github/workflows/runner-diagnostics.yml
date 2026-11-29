@@ -1,0 +1,54 @@
+name: Hosted Runner Diagnostics
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/runner-diagnostics.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-probe:
+    name: ubuntu-22.04 runner and registry probe
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Report runner assignment
+        shell: bash
+        run: |
+          set -eu
+          printf 'RUNNER_OS=%s\n' "${RUNNER_OS:-unknown}"
+          printf 'RUNNER_ARCH=%s\n' "${RUNNER_ARCH:-unknown}"
+          printf 'ImageOS=%s\n' "${ImageOS:-unknown}"
+          printf 'ImageVersion=%s\n' "${ImageVersion:-unknown}"
+          uname -a
+          bash --version | head -n 1
+          if command -v node >/dev/null 2>&1; then node --version; else echo "node=not-installed"; fi
+          if command -v npm >/dev/null 2>&1; then npm --version; else echo "npm=not-installed"; fi
+
+      - name: Probe npm registry DNS and HTTPS
+        shell: bash
+        run: |
+          set +e
+          echo "::group::DNS lookup"
+          getent ahosts registry.npmjs.org
+          echo "DNS_EXIT=$?"
+          echo "::endgroup::"
+
+          echo "::group::HTTPS request"
+          curl --silent --show-error --location --max-time 15 \
+            --output /dev/null --write-out 'HTTP_CODE=%{http_code}\n' \
+            https://registry.npmjs.org/
+          echo "CURL_EXIT=$?"
+          echo "::endgroup::"
+
+          echo "::group::npm ping"
+          if command -v npm >/dev/null 2>&1; then
+            npm ping --fetch-timeout=10000 --fetch-retries=0
+            echo "NPM_PING_EXIT=$?"
+          else
+            echo "NPM_PING_SKIPPED=no npm binary"
+          fi
+          echo "::endgroup::"
