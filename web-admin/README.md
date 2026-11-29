@@ -35,3 +35,12 @@ Serve dist/ through the same HTTPS origin as Edge API where possible. Do not exp
 - Administration: Site Admin user lifecycle and audit log.
 
 No filesystem paths, media downloads, physical deletion, OIDC/SSO, MFA, approval workflow or persistent browser sessions are exposed in this phase.
+
+
+## INIT-023: timeline, capacity trends, and session controls
+
+- The Overview chart reads `GET /api/v1/admin/sites/{site_id}/capacity-history?limit=96`. It remains empty until the trusted NAS capacity-snapshot collector is scheduled.
+- The Event Timeline reads `GET /api/v1/admin/sites/{site_id}/events`, supports severity and event-type filters, and returns linked recording metadata without exposing filesystem paths or media bytes.
+- Browser credentials remain memory-only. Any HTTP 401 clears the active console session. A 30-minute inactivity timer also clears the in-memory session; users must reconnect.
+- `npm run test` runs role-matrix and capacity-chart unit tests. `npm run test:e2e` runs Playwright browser smoke tests against a mocked API contract; it is not a substitute for live NAS acceptance.
+- For an HTTPS same-origin deployment, build the provided Docker image and run Caddy with the Edge API on the same private container network. See `docs/deployment/nas-web-console.md`.
