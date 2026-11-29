@@ -137,3 +137,33 @@ def test_capacity_history_is_site_scoped():
         assert rows[0]["indexed_recording_bytes"] == 500
     finally:
         _clear(engine)
+
+
+def test_current_site_identity_returns_server_authoritative_role():
+    site_id = str(uuid4())
+    admin = SimpleNamespace(
+        id=str(uuid4()), site_id=site_id, role="site_admin",
+        email="admin@example.test", display_name="Site Admin",
+        expires_at=None,
+    )
+    client, factory, engine = _client_for(admin)
+    try:
+        response = client.get(f"/api/v1/admin/sites/{site_id}/me")
+        assert response.status_code == 200
+        assert response.json()["user_id"] == admin.id
+        assert response.json()["role"] == "site_admin"
+        assert response.json()["site_id"] == site_id
+    finally:
+        _clear(engine)
+
+
+def test_current_site_identity_rejects_cross_site_access():
+    site_id, other_site = str(uuid4()), str(uuid4())
+    viewer = SimpleNamespace(id=str(uuid4()), site_id=site_id, role="viewer")
+    client, factory, engine = _client_for(viewer)
+    try:
+        response = client.get(f"/api/v1/admin/sites/{other_site}/me")
+        assert response.status_code == 403
+        assert response.json()["detail"] == "site_scope_mismatch"
+    finally:
+        _clear(engine)
