@@ -158,3 +158,9 @@ The console is a functional API-backed first release, not a production SSO porta
 - Local environment does not contain Docker, Caddy or ShellCheck. The updated Caddyfile has not been runtime-validated; Docker Compose normalization, image build, container health, TLS issuance and live NAS acceptance remain unverified.
 - Latest pre-documentation-update PR-head Actions runs: Android CI `46250968408`, Web Admin CI `46250968378`, Edge API CI `46250968383`, Dependency Audit `46250968357`. All four ended as failure before runner steps; each job reports `steps=null` and `logs_url=null`, and each run has no artifacts. These are runner-initialization failures, not test results.
 - `web-admin/package-lock.json` remains absent. No post-upgrade npm audit result or zero-High/Critical finding has been established.
+
+
+### INIT-024 Docker build policy follow-up — code head `963d2ef6ac321cf888d594d00c0e6b7be3955cab`
+- Updated the Web Admin Docker build stage to copy `.npmrc` before `npm install`, so the declared npm engine/audit/fund policies are active during image dependency resolution.
+- The image still uses `npm install` because there is no committed `package-lock.json`; this does not provide a reproducible dependency graph.
+- Latest PR-head runs for this code commit: Web Admin CI `46251121960`, Dependency Audit `46251121955`, Android CI `46251121977`, Edge API CI `46251121963`. All four failed before runner steps; job summaries contain `steps=null`, `logs_url=null`, and the runs produced no artifacts. No build, test, audit or Android assembly result is available.
