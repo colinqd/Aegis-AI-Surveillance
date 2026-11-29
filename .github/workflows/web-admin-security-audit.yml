@@ -18,16 +18,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Resolve and lock exact dependency graph
-        run: npm install --package-lock-only --ignore-scripts
-      - name: Generate npm audit report
+      - name: Generate a lockfile and audit report
         shell: bash
         run: |
+          npm install --package-lock-only --ignore-scripts
           npm audit --json > npm-audit.json || true
           node scripts/print-audit-summary.cjs npm-audit.json
       - uses: actions/upload-artifact@v4
         with:
-          name: web-admin-dependency-inventory-${{ github.run_id }}
+          name: web-admin-dependency-inventory
           path: |
             web-admin/package-lock.json
             web-admin/npm-audit.json
