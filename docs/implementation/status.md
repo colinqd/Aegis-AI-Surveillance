@@ -112,6 +112,6 @@ The console is a functional API-backed first release, not a production SSO porta
 ### INIT-023 CI validation snapshot
 - Edge API CI on `1d7dc3958f24720e424c4c343bc41d1668d91bed`: compileall passed; **40 tests passed, 1 warning** (run `46238435584`).
 - Web Admin CI on the same head: unit tests and TypeScript/Vite production build passed; Playwright browser smoke tests passed (run `46238435589`). Docker image build and Caddy configuration validation were still running at the time of this status update.
-- Android CI for the unchanged Android source tree passed on `41a0d554419cf0bb07fc8ef6eae2116c9a5a64f4` (run `46238181007`); a newer branch-head run is in progress.
+- Android CI for the unchanged Android source tree passed on `41a0d554419cf0bb07fc8ef6eae2116c9a5a64f4` (run `46238181085`); a newer branch-head run is in progress.
 - CI package installation reported six npm dependency advisories (3 moderate, 1 high, 2 critical). These have not yet been individually triaged; review and remediation are required before production promotion.
 - Browser E2E tests use a mocked API contract. No actual NAS, DNS, ACME certificate, live Edge API, Android device, or physical restore test has been performed.
