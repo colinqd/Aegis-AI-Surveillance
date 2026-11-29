@@ -49,7 +49,7 @@ The console does not expose filesystem paths, raw media download, physical delet
 ## Dependency security
 
 - Vite, Vitest and Playwright are pinned to patched current release lines.
-- The repository lockfile is the source of truth; CI and Docker use `npm ci`.
+- The generated lockfile is being captured from CI for commit; until it is checked in, CI/Docker must not claim byte-for-byte reproducible dependency resolution.
 - `npm audit` runs in CI and fails on High/Critical advisories.
 - Review Moderate advisories as well before promoting a production image.
 
