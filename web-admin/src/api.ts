@@ -2,7 +2,8 @@ import type {Role} from "./types";
 export interface Session {baseUrl:string;siteId:string;userId:string;token:string;role:Role}
 export class ApiError extends Error {constructor(public status:number,message:string){super(message);this.name="ApiError";}}
 export function apiClient(s:Session){
- const base=s.baseUrl.replace(/\\/+$/,""), root="/api/v1/admin/sites/"+encodeURIComponent(s.siteId);
+ let base=s.baseUrl;while(base.endsWith("/"))base=base.slice(0,-1);
+ const root="/api/v1/admin/sites/"+encodeURIComponent(s.siteId);
  async function request<T>(path:string,init:RequestInit={}):Promise<T>{
   const headers=new Headers(init.headers);headers.set("Authorization","Bearer "+s.token);headers.set("X-Site-User-ID",s.userId);
   if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");
