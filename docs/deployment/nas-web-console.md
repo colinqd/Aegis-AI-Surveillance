@@ -21,7 +21,7 @@ docker compose --env-file .env up -d
 docker compose --env-file .env ps
 ```
 
-The Compose definition publishes only Caddy on ports 80/443, uses an external private Docker network for the Edge API, keeps Caddy certificate/config state in named volumes, mounts the container root read-only, drops all capabilities except `NET_BIND_SERVICE`, and configures log rotation and a healthcheck. The Edge API and PostgreSQL are not published by this Compose project.
+The Compose definition publishes only Caddy on ports 80/443, uses an external private Docker network for the Edge API, keeps Caddy certificate/config state in named volumes, mounts the container root read-only, drops all capabilities except `NET_BIND_SERVICE`, and configures log rotation and a healthcheck. The container healthcheck probes a dedicated HTTP listener bound only to loopback at `127.0.0.1:8080`; this port is not published. The public hostname's `/healthz` endpoint remains available over HTTPS for external acceptance checks. The Edge API and PostgreSQL are not published by this Compose project.
 
 Replace the sample hostname, email, network and upstream with deployment values. The API and Caddy must share a Docker network. Keep `/data` and `/config` persistent for certificate state. The console uses a same-origin `/api` path, so no browser CORS allowlist or build-time API URL is required.
 
