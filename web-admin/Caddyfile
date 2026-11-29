@@ -1,0 +1,28 @@
+{
+ email {$ACME_EMAIL}
+}
+{$AEGIS_HOSTNAME} {
+ encode zstd gzip
+ header {
+  -Server
+  Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  X-Content-Type-Options "nosniff"
+  Referrer-Policy "strict-origin-when-cross-origin"
+  X-Frame-Options "DENY"
+  Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+ }
+ @api path /api/*
+ handle @api {
+  reverse_proxy {$AEGIS_EDGE_UPSTREAM:edge-api:8080} {
+   header_up X-Forwarded-Proto {scheme}
+   header_up X-Forwarded-Host {host}
+   header_down Cache-Control "no-store"
+  }
+ }
+ handle {
+  root * /srv/aegis-web
+  try_files {path} /index.html
+  file_server
+ }
+}

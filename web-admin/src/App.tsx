@@ -1,10 +1,12 @@
 import {useEffect,useMemo,useState} from "react";
 import type {FormEvent} from "react";
 import {apiClient,ApiError,Session} from "./api";
-import type {Role,Capacity,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent} from "./types";
-type Page="overview"|"recordings"|"retention"|"holds"|"admin";
-const labels:Record<Page,string>={overview:"总览",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
-const admin=(r:Role)=>r==="site_admin", writer=(r:Role)=>r!=="viewer";
+import {canManageSite,canPlaceLegalHold} from "./permissions";
+import {capacityTrendCoordinates,capacityTrendPoints} from "./capacityChart";
+import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent} from "./types";
+type Page="overview"|"events"|"recordings"|"retention"|"holds"|"admin";
+const labels:Record<Page,string>={overview:"总览",events:"事件时间线",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
+const admin=canManageSite, writer=canPlaceLegalHold;
 const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB":n>=1024**3?(n/1024**3).toFixed(2)+" GB":(n/1024**2).toFixed(1)+" MB";
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
 type API=ReturnType<typeof apiClient>;
@@ -16,15 +18,26 @@ function Login({done}:{done:(s:Session)=>void}){
 }
 function App(){
  const [session,setSession]=useState<Session|null>(null),[page,setPage]=useState<Page>("overview"),[err,setErr]=useState(""),[notice,setNotice]=useState("");
- const api=useMemo(()=>session?apiClient(session):null,[session]);
+ const api=useMemo(()=>session?apiClient(session,()=>setSession(null)):null,[session]);
  const fail=(e:unknown)=>setErr(e instanceof ApiError?e.message:e instanceof Error?e.message:"请求失败");
  useEffect(()=>{if(!api||!session)return;let live=true;api.get<{role:Role}>(api.site("/me")).then(me=>{if(live)setSession(old=>old&&old.role!==me.role?{...old,role:me.role}:old);}).catch(fail);return()=>{live=false;};},[api]);
+ useEffect(()=>{
+  if(!session)return;
+  let timer:number;
+  const reset=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>setSession(null),30*60*1000);};
+  window.addEventListener("pointerdown",reset);
+  window.addEventListener("keydown",reset);
+  window.addEventListener("touchstart",reset);
+  reset();
+  return()=>{window.clearTimeout(timer);window.removeEventListener("pointerdown",reset);window.removeEventListener("keydown",reset);window.removeEventListener("touchstart",reset);};
+ },[session?.token]);
  const ok=(s:string)=>{setNotice(s);setErr("");};
  if(!session||!api)return <Login done={setSession}/>;
  return <div className="shell"><aside className="sidebar"><div className="brand"><span className="mark small">A</span><div><b>AEGIS</b><small>EDGE CONSOLE</small></div></div><div className="site-chip">● SITE <code>{session.siteId.slice(0,8)}…</code></div><nav>{(Object.keys(labels) as Page[]).map(p=><button key={p} className={page===p?"nav active":"nav"} onClick={()=>{setPage(p);setErr("");setNotice("");}}>{labels[p]}</button>)}</nav><div className="side-bottom"><span className="tag">{session.role}</span><button className="link" onClick={()=>setSession(null)}>退出连接</button></div></aside>
  <main className="main"><header className="top"><div><p className="eyebrow">SITE OPERATIONS</p><h1>{labels[page]}</h1></div><span className="muted">已连接 · {session.userId.slice(0,8)}…</span></header>
  {err&&<div className="alert error">{err}<button onClick={()=>setErr("")}>关闭</button></div>}{notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>关闭</button></div>}
  {page==="overview"&&<Overview api={api} fail={fail}/>}
+ {page==="events"&&<EventsTimeline api={api}/>}
  {page==="recordings"&&<Recordings api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="retention"&&<Retention api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="holds"&&<Holds api={api} role={session.role} fail={fail} ok={ok}/>}
@@ -34,15 +47,60 @@ function App(){
 function useFetch<T>(load:()=>Promise<T>,deps:unknown[]){const [data,D]=useState<T|null>(null),[loading,L]=useState(true),[tick,Tick]=useState(0);const reload=()=>Tick(x=>x+1);useEffect(()=>{let live=true;L(true);load().then(x=>{if(live)D(x);}).catch(()=>{if(live)D(null);}).finally(()=>{if(live)L(false);});return()=>{live=false;};},[...deps,tick]);return {data,loading,reload};}
 function Stat({name,value,sub}:{name:string;value:string;sub?:string}){return <article className="stat"><span>{name}</span><strong>{value}</strong><small>{sub}</small></article>}
 function Empty({loading,empty}:{loading:boolean;empty:boolean}){return loading?<p className="muted">正在加载…</p>:empty?<p className="empty">暂无数据</p>:null}
+
+function CapacityTrend({api}:{api:API}){
+ const history=useFetch(()=>api.get<CapacityHistory>(api.site("/capacity-history?limit=96")),[api]);
+ const points=useMemo(()=>capacityTrendPoints(history.data?.snapshots??[]),[history.data]);
+ const coordinates=capacityTrendCoordinates(points);
+ const latest=points.length?points[points.length-1]:null;
+ return <div className="panel trend-panel">
+  <div className="between"><div><h3>NAS 容量趋势</h3><p className="muted">基于定时快照；最多显示最近 96 个采样点</p></div>
+   {latest&&<strong>{latest.usedPercent.toFixed(1)}% 已用</strong>}
+  </div>
+  {history.loading?<p className="muted">正在读取历史快照…</p>:points.length===0?<p className="empty">暂无容量历史。请在 NAS 上启用容量快照定时任务。</p>:
+   <><svg className="trend-chart" viewBox="0 0 640 180" role="img" aria-label="NAS 物理卷使用率历史趋势">
+    {[25,50,75,100].map(v=><g key={v}><line x1="30" x2="620" y1={160-v*1.35} y2={160-v*1.35} className="trend-grid"/><text x="4" y={164-v*1.35} className="trend-label">{v}%</text></g>)}
+    <polyline points={coordinates} className="trend-line" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+   </svg><div className="between muted"><span>{dt(points[0].sampledAt)}</span><span>{dt(points[points.length-1].sampledAt)}</span></div></>}
+ </div>;
+}
+
 function Overview({api,fail}:{api:API;fail:(e:unknown)=>void}){
  const c=useFetch(()=>api.get<Capacity>(api.site("/storage")),[api]),r=useFetch(()=>api.get<RecordingPage>(api.site("/recordings?limit=1&offset=0")),[api]),h=useFetch(()=>api.get<{legal_holds:LegalHold[]}>(api.site("/legal-holds?active_only=true&limit=100")),[api]);
  useEffect(()=>{if(!c.loading&&!c.data)fail(new Error("容量数据暂不可用。"));},[c.loading]);
  const v=c.data?.volume,q=c.data?.site_quota;
  return <section><div className="section-head"><div><h2>站点运行概况</h2><p>容量、录像索引与证据保全状态</p></div><button className="secondary" onClick={()=>{c.reload();r.reload();h.reload();}}>刷新</button></div>
  <div className="stats"><Stat name="录像记录" value={r.data?.total.toLocaleString()??"—"} sub="站点索引总量"/><Stat name="活动 Legal Holds" value={h.data?.legal_holds.length.toString()??"—"} sub="当前查询最多 100 条"/><Stat name="NAS 已用空间" value={fmt(v?.used_bytes)} sub={v?"总量 "+fmt(v.total_bytes):"物理卷状态不可用"}/><Stat name="站点配额使用率" value={q?.used_percent==null?"未配置":q.used_percent.toFixed(1)+"%"} sub={q?.enabled?"配额 "+fmt(q.quota_bytes):"配额未启用"}/></div>
- <div className="panel"><h3>存储容量</h3>{v?<><div className="between"><span>物理卷使用</span><b>{fmt(v.used_bytes)} / {fmt(v.total_bytes)}</b></div><div className="meter"><i style={{width:Math.min(100,v.total_bytes?100*v.used_bytes/v.total_bytes:0)+"%"}}/></div><div className="muted">可用 {fmt(v.free_bytes)} · 最低保留 {fmt(v.minimum_free_bytes)} · 配额预留 {fmt(q?.reserved_bytes)}</div></>:<Empty loading={c.loading} empty={!c.loading}/>}</div>
+ <CapacityTrend api={api}/><div className="panel"><h3>存储容量</h3>{v?<><div className="between"><span>物理卷使用</span><b>{fmt(v.used_bytes)} / {fmt(v.total_bytes)}</b></div><div className="meter"><i style={{width:Math.min(100,v.total_bytes?100*v.used_bytes/v.total_bytes:0)+"%"}}/></div><div className="muted">可用 {fmt(v.free_bytes)} · 最低保留 {fmt(v.minimum_free_bytes)} · 配额预留 {fmt(q?.reserved_bytes)}</div></>:<Empty loading={c.loading} empty={!c.loading}/>}</div>
  <div className="panel"><h3>录像状态分布</h3>{c.data?.recordings_by_status?.map(x=><div className="dist" key={x.status}><span>{x.status}</span><b>{x.count}</b><small>{fmt(x.size_bytes)}</small></div>)}<Empty loading={c.loading} empty={!c.loading&&!c.data?.recordings_by_status?.length}/></div></section>;
 }
+
+function EventsTimeline({api}:{api:API}){
+ const [severity,S]=useState(""),[eventType,T]=useState(""),[offset,O]=useState(0);
+ const query=new URLSearchParams({limit:"50",offset:String(offset)});
+ if(severity)query.set("severity",severity);
+ if(eventType.trim())query.set("event_type",eventType.trim());
+ const data=useFetch(()=>api.get<EventPage>(api.site("/events?"+query.toString())),[api,severity,eventType,offset]);
+ return <section>
+  <div className="section-head"><div><h2>事件时间线</h2><p>站点级事件、严重程度与已关联录像片段</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  <div className="toolbar event-filters">
+   <label>严重级别<select value={severity} onChange={e=>{S(e.target.value);O(0);}}><option value="">全部</option>{["info","low","medium","high","critical"].map(v=><option key={v}>{v}</option>)}</select></label>
+   <label>事件类型<input value={eventType} onChange={e=>{T(e.target.value);O(0);}} maxLength={64} placeholder="例如 fall_detected"/></label>
+   <span className="muted">共 {data.data?.total??"—"} 条事件</span>
+  </div>
+  <Empty loading={data.loading} empty={!data.loading&&!data.data?.events.length}/>
+  {data.data?.events.map(item=><article className="panel timeline-item" key={item.event_id}>
+   <div className="between timeline-heading"><div><span className={"severity severity-"+item.severity}>{item.severity}</span><b>{item.event_type}</b></div><time>{dt(item.started_at)}</time></div>
+   <p className="timeline-summary">{item.summary||"未提供事件摘要"}</p>
+   <div className="between muted"><span>设备 <code>{item.device_id.slice(0,8)}…</code></span><span>{item.confidence==null?"置信度未知":"置信度 "+(item.confidence*100).toFixed(1)+"%"}</span></div>
+   <div className="linked-recordings"><b>关联录像 ({item.recording_segments.length})</b>
+    {item.recording_segments.length?item.recording_segments.map(seg=><div className="dist" key={seg.segment_id}><code>{seg.segment_id.slice(0,8)}…</code><span>{dt(seg.started_at)}</span><span>{fmt(seg.size_bytes)}</span><span>{seg.status}</span><small>{seg.integrity_status??"完整性未检查"}</small></div>):<p className="muted">暂无关联录像片段</p>}
+   </div>
+  </article>)}
+  <div className="pagination"><button className="secondary" disabled={!offset} onClick={()=>O(Math.max(0,offset-50))}>上一页</button><span>{data.data?.total?offset+1:0}–{Math.min(offset+50,data.data?.total??0)} / {data.data?.total??0}</span><button className="secondary" disabled={!data.data||offset+50>=data.data.total} onClick={()=>O(offset+50)}>下一页</button></div>
+ </section>;
+}
+
 function Recordings({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
  const [status,S]=useState(""),[offset,O]=useState(0),[preview,P]=useState<{candidate_count:number;candidate_bytes:number}|null>(null);
  const query=new URLSearchParams({limit:"50",offset:String(offset)});if(status)query.set("status",status);
@@ -79,6 +137,6 @@ function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>
  return <section><div className="section-head"><div><h2>用户与审计</h2><p>管理身份生命周期与操作记录</p></div></div>{token&&<div className="alert warning"><div><b>一次性 Access Token</b><p className="token">{token}</p><small>立即安全交付；不会写入浏览器持久存储。</small></div><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(token)}>复制</button><button className="link" onClick={()=>Token("")}>隐藏</button></div>}
  <div className="panel"><h3>创建站点用户</h3><form className="form-row" onSubmit={create}><label>Email<input type="email" value={email} onChange={e=>E(e.target.value)} required/></label><label>显示名称<input value={name} onChange={e=>N(e.target.value)} required/></label><label>角色<select value={newRole} onChange={e=>R(e.target.value as Role)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="site_admin">Site Admin</option></select></label><label>有效期（天）<input type="number" min="1" max="365" value={ttl} onChange={e=>T(e.target.value)} required/></label><button className="primary">创建用户</button></form></div>
  <div className="panel"><h3>站点用户</h3><div className="table-wrap"><table><thead><tr><th>用户</th><th>角色</th><th>状态</th><th>到期时间</th><th>操作</th></tr></thead><tbody>{users.data?.users.map(u=><tr key={u.user_id}><td>{u.display_name}<small>{u.email}</small></td><td>{u.role}</td><td>{u.revoked?"已撤销":"有效"}</td><td>{dt(u.expires_at)}</td><td>{!u.revoked?<button className="link" onClick={()=>void revoke(u.user_id)}>撤销</button>:"—"}</td></tr>)}</tbody></table><Empty loading={users.loading} empty={!users.loading&&!users.data?.users.length}/></div></div>
- <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.data?.audit_events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}</td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.data?.audit_events.length}/></div></div></section>;
+ <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.data?.audit_events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.data?.audit_events.length}/></div></div></section>;
 }
 export default App;
