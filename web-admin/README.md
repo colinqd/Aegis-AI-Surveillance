@@ -6,19 +6,19 @@ React + TypeScript + Vite console for the site-scoped Edge Admin API.
 
 - Node.js 22.12 or later within the Node.js 22 line.
 - npm 10 or later.
-- The committed `package-lock.json` is authoritative; use `npm ci` for every clean install.
+- `package-lock.json` has not yet been committed. Until it is available, use `npm install`; do not use `npm ci` or claim a reproducible dependency graph.
 
 ## Development
 
     cd web-admin
-    npm ci
+    npm install
     npm run dev
 
 The development and preview servers bind to `127.0.0.1` only. Vite proxies `/api` to `http://127.0.0.1:8080` by default. Set `AEGIS_EDGE_PROXY` to override the proxy target. Do not expose the Vite development server on a LAN or the public Internet.
 
 ## Build and test
 
-    npm ci
+    npm install
     npm run test
     npm run build
     npx playwright install --with-deps chromium
@@ -49,8 +49,8 @@ The console does not expose filesystem paths, raw media download, physical delet
 ## Dependency security
 
 - Vite, Vitest and Playwright are pinned to patched current release lines.
-- The generated lockfile is being captured from CI for commit; until it is checked in, CI/Docker must not claim byte-for-byte reproducible dependency resolution.
-- `npm audit` runs in CI and fails on High/Critical advisories.
+- A lockfile must be generated, reviewed and committed before production promotion. CI/Docker currently resolve dependencies without a committed lockfile, so installs are not yet byte-for-byte reproducible.
+- `npm audit` is configured in CI to fail on High/Critical advisories. The post-upgrade audit has not completed successfully yet because recent GitHub Actions jobs failed before runner steps.
 - Review Moderate advisories as well before promoting a production image.
 
 ## Deployment
