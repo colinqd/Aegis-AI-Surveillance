@@ -10,22 +10,18 @@ This deploys the React console and Caddy reverse proxy. It assumes the Edge API 
 
 ## 2. Build and start
 
-From the repository root:
+From `deploy/nas`:
 
 ```sh
-docker build -t aegis-web-admin:local ./web-admin
-docker run -d \
-  --name aegis-web-admin \
-  --restart unless-stopped \
-  --network aegis-net \
-  -p 80:80 -p 443:443 -p 443:443/udp \
-  -e AEGIS_HOSTNAME=console.example.net \
-  -e ACME_EMAIL=ops@example.net \
-  -e AEGIS_EDGE_UPSTREAM=edge-api:8080 \
-  -v aegis-caddy-data:/data \
-  -v aegis-caddy-config:/config \
-  aegis-web-admin:local
+cp .env.example .env
+# Edit .env: hostname, ACME email, Edge API upstream, Docker network and TLS mode.
+./preflight.sh
+docker compose --env-file .env build
+docker compose --env-file .env up -d
+docker compose --env-file .env ps
 ```
+
+The Compose definition publishes only Caddy on ports 80/443, uses an external private Docker network for the Edge API, keeps Caddy certificate/config state in named volumes, mounts the container root read-only, drops all capabilities except `NET_BIND_SERVICE`, and configures log rotation and a healthcheck. The Edge API and PostgreSQL are not published by this Compose project.
 
 Replace the sample hostname, email, network and upstream with deployment values. The API and Caddy must share a Docker network. Keep `/data` and `/config` persistent for certificate state. The console uses a same-origin `/api` path, so no browser CORS allowlist or build-time API URL is required.
 
@@ -80,3 +76,12 @@ The UI hides unavailable controls, but the Edge API is the authorization boundar
 ## 8. Rollback
 
 Stop and remove the web-console container while retaining its named Caddy volumes. This does not modify recording data or Edge database state. Revert to the previous image tag if the UI build is faulty. Do not downgrade database migrations as part of a UI rollback.
+
+
+## 9. Automated deployment acceptance
+
+- Pre-deployment checks: `cd deploy/nas && ./preflight.sh`. It validates the Docker daemon, Compose, required environment variables, the pre-existing private Edge network and the resolved Compose model. It does not claim that the Edge API or database is healthy.
+- Post-deployment checks: set `AEGIS_SITE_ID`, `AEGIS_SITE_USER_ID`, `AEGIS_SITE_USER_TOKEN` and `AEGIS_EXPECTED_ROLE` in the operator shell, then run `./deploy/nas/acceptance.sh` from the repository root.
+- Run the acceptance script once for each Viewer, Operator and Site Admin identity. It verifies TLS, security headers, health, 401 for unauthenticated requests, server-derived identity, 403 for cross-site requests, no-store API responses, metadata minimization and role-specific deny rules.
+- The script does not place/release Legal Holds, modify quotas/retention, or delete recordings. Run it against a staging site first. The bearer token is written to a short-lived mode-0600 curl config file and removed on exit; use an isolated trusted operator shell.
+- For a LAN-only deployment, set `AEGIS_TLS_DIRECTIVE=tls internal`. Install Caddy's local root certificate from its persistent `/data/caddy/pki/authorities/local/root.crt` into every trusted browser/client or configure the verifier with that CA. Never use `curl -k` or disable certificate validation.
