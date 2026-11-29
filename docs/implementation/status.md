@@ -115,3 +115,17 @@ The console is a functional API-backed first release, not a production SSO porta
 - Android CI for the unchanged Android source tree passed on `41a0d554419cf0bb07fc8ef6eae2116c9a5a64f4` (run `46238181085`); a newer branch-head run is in progress.
 - CI package installation reported six npm dependency advisories (3 moderate, 1 high, 2 critical). These have not yet been individually triaged; review and remediation are required before production promotion.
 - Browser E2E tests use a mocked API contract. No actual NAS, DNS, ACME certificate, live Edge API, Android device, or physical restore test has been performed.
+
+
+## INIT-024 — Dependency security and NAS deployment acceptance
+
+- [x] Upgraded `vite` to 8.4.0, `@vitejs/plugin-react` to 6.3.0, `vitest` to 5.1.2 and `@playwright/test` to 1.65.1; pinned the selected toolchain versions and declared Node.js 22.12+ as the runtime minimum.
+- [x] Restricted Vite development and preview servers to loopback (`127.0.0.1`) instead of binding to every network interface.
+- [x] Added an npm High/Critical audit gate and a separate audit-inventory workflow intended to export the generated npm lockfile and advisory report.
+- [x] Added Caddy health endpoint and optional `tls internal` support for LAN-only deployments.
+- [x] Added hardened Docker Compose deployment with an external private Edge network, only Caddy published, read-only root filesystem, dropped capabilities, persistent Caddy state, healthcheck and log rotation.
+- [x] Added NAS preflight and non-destructive role/security acceptance scripts covering HTTPS, response headers, 401/403 boundaries, site identity, no-store, and data-field minimization.
+- [ ] Commit and verify `package-lock.json`; then switch CI and Docker to `npm ci`. CI inventory export has not succeeded because GitHub Actions jobs for recent commits failed before runner steps and produced no logs/artifacts.
+- [ ] Re-run dependency audit against the generated lockfile and confirm zero High/Critical findings. Public advisories identify patched Vitest lines (Vitest 5.1.2) and Vite security fixes; actual post-upgrade npm audit remains unverified.
+- [ ] Live NAS Compose deployment, public ACME or trusted internal CA issuance, role-based acceptance using live credentials, PostgreSQL deployment review and restore drill remain outstanding.
+- [ ] Keep PR #1 Draft and do not merge until a lockfile is committed, CI is green on the final head, and a staging NAS acceptance run is recorded.
