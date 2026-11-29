@@ -151,3 +151,10 @@ The console is a functional API-backed first release, not a production SSO porta
 - Corrected the Compose healthcheck after review: probing the hostname-based HTTPS site through plain HTTP at `127.0.0.1:80` was not a reliable match for the configured Caddy virtual host and could interact with automatic HTTP-to-HTTPS behavior.
 - Added an explicit `http://127.0.0.1:8080` health-only listener in Caddy and changed the container healthcheck to use it. The listener is bound to container loopback and port 8080 is not published; the public HTTPS `/healthz` endpoint remains for external checks.
 - Runtime validation of this Caddy listener and Compose healthcheck is still pending Docker/Caddy execution on the latest branch head.
+
+
+### INIT-024 latest verification snapshot — code head `1df43179e93ad4cb1799d8430bfb20f29c8ee51f`
+- Full NAS Compose YAML parsed locally with PyYAML. Structural assertions confirmed the healthcheck targets `127.0.0.1:8080/healthz`, port 8080 is not published, and the container remains read-only with all capabilities dropped except `NET_BIND_SERVICE`.
+- Local environment does not contain Docker, Caddy or ShellCheck. The updated Caddyfile has not been runtime-validated; Docker Compose normalization, image build, container health, TLS issuance and live NAS acceptance remain unverified.
+- Latest pre-documentation-update PR-head Actions runs: Android CI `46250968408`, Web Admin CI `46250968378`, Edge API CI `46250968383`, Dependency Audit `46250968357`. All four ended as failure before runner steps; each job reports `steps=null` and `logs_url=null`, and each run has no artifacts. These are runner-initialization failures, not test results.
+- `web-admin/package-lock.json` remains absent. No post-upgrade npm audit result or zero-High/Critical finding has been established.
