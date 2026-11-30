@@ -93,11 +93,26 @@ mounts, source, destination = json.loads(sys.argv[1]), os.path.realpath(sys.argv
 matches = [m for m in mounts if m.get("Destination") == destination]
 if not matches:
     raise SystemExit(f"FAIL: Edge container has no mount at {destination}")
+if matches[0].get("Type") != "bind":
+    raise SystemExit("FAIL: recording volume must be a NAS bind mount, not the container writable layer")
 if os.path.realpath(matches[0].get("Source", "")) != source:
     raise SystemExit("FAIL: recording mount source does not match AEGIS_RECORDINGS_HOST_PATH")
 if not matches[0].get("RW", False):
     raise SystemExit("FAIL: recording mount is not read-write")
 print(f"PASS: recording volume is mounted at {destination}")
+PY
+DB_MOUNTS="$(docker inspect -f '{{json .Mounts}}' "$AEGIS_POSTGRES_CONTAINER")"
+python3 - "$DB_MOUNTS" "${AEGIS_POSTGRES_VOLUME:-aegis-postgres-data}" <<'PY'
+import json, sys
+mounts, expected = json.loads(sys.argv[1]), sys.argv[2]
+matches = [m for m in mounts if m.get("Destination") == "/var/lib/postgresql/data"]
+if len(matches) != 1:
+    raise SystemExit("FAIL: PostgreSQL data directory is not backed by exactly one persistent volume")
+mount = matches[0]
+if mount.get("Type") != "volume" or mount.get("Name") != expected or not mount.get("RW", False):
+    raise SystemExit(f"FAIL: PostgreSQL data mount must be writable named volume {expected}; got {mount}")
+print(f"PASS: PostgreSQL data is persisted in named volume {expected}")
+print(f"INFO: Docker volume host source: {mount.get('Source', '(unknown)')}")
 PY
 WRITE_PROBE="/var/lib/aegis/.aegis-write-probe-$"
 docker exec --user 10001:10001 "$AEGIS_EDGE_CONTAINER" sh -c 'umask 077; printf probe > "$1"; rm -f "$1"' sh "$WRITE_PROBE"
