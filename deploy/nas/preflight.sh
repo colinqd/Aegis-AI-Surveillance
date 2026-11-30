@@ -8,6 +8,7 @@ if [[ ! -f .env ]]; then
   echo "Missing deploy/nas/.env. Copy .env.example to .env and replace all placeholders." >&2
   exit 2
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091
