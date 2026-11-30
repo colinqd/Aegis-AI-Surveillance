@@ -91,9 +91,20 @@ Required operator environment:
 - AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE
 - AEGIS_BACKUP_DIR — private directory on an encrypted NAS volume with restrictive ACLs (the script enforces mode 0600 but does not encrypt the dump itself)
 
+From deploy/nas, load the private .env values and provide the two database DSNs. Do not paste the resulting values into logs or tickets:
+
+    set -a
+    source .env
+    set +a
+    export AEGIS_DATABASE_URL="postgresql://${AEGIS_POSTGRES_USER}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB}"
+    export AEGIS_RESTORE_DATABASE_URL="postgresql://${AEGIS_POSTGRES_USER}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB}_restore_drill"
+    export AEGIS_RESTORE_TARGET_CLASS=isolated-staging
+    export AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE
+    export AEGIS_BACKUP_DIR=/volume1/aegis-backups/restore-drill
+
 Run:
 
-    python3 deploy/nas/backup-restore-drill.py
+    python3 backup-restore-drill.py
 
 The tool uses docker exec to run pg_dump, pg_restore and psql inside the private PostgreSQL container when AEGIS_POSTGRES_CONTAINER is set; no DB port is published. It creates a mode-0600 custom-format dump, refuses a non-empty target, does not drop/create/clean a database, restores to the target and compares Alembic revision sets and user-relation counts. The dump is not encrypted by the script; store it only on an encrypted NAS volume with restrictive ACLs. The dump contains site metadata and must be protected. It does not back up MP4 recordings or replace a separate recordings-volume backup.
 
