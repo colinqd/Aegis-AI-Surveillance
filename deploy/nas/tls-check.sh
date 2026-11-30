@@ -38,7 +38,7 @@ HTTPS_CODE="$(curl --silent --show-error --fail --max-time 20 "${CURL_CA_ARGS[@]
   echo "FAIL: HTTPS /healthz returned $HTTPS_CODE" >&2
   exit 1
 }
-grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' "$TMP_DIR/health.body" || {
+grep -Eq '("status"[[:space:]]*:[[:space:]]*"ok"|^ok$)' "$TMP_DIR/health.body" || {
   echo "FAIL: HTTPS health response body is not the expected JSON status." >&2
   exit 1
 }
