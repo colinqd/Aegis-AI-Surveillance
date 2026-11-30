@@ -28,10 +28,6 @@ case "$MODE" in
       echo "Refusing migration upgrade: set AEGIS_BACKUP_VERIFIED=true only after the staging backup/restore check." >&2
       exit 2
     }
-    [[ "${AEGIS_BACKUP_VERIFIED:-}" == "true" ]] || {
-      echo "Refusing migration upgrade: set AEGIS_BACKUP_VERIFIED=true only after the staging backup/restore check." >&2
-      exit 2
-    }
     cd "$EDGE_DIR"
     "$PYTHON" -m alembic -c alembic.ini upgrade head
     "$PYTHON" scripts/check_migrations.py
