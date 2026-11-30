@@ -1,5 +1,7 @@
 # Aegis NAS Web Console Deployment Runbook
 
+For a complete first-time NAS staging deployment (Edge API, PostgreSQL, network isolation, migrations, backup/restore and RBAC acceptance), follow [INIT-025 staging acceptance](init-025-staging-acceptance.md) before using this Console-specific guide.
+
 This deploys the React console and Caddy reverse proxy. It assumes the Edge API and PostgreSQL are already deployed on the NAS.
 
 ## 1. Network and DNS
