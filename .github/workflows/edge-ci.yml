@@ -45,10 +45,31 @@ jobs:
           cache: pip
           cache-dependency-path: backend/edge/pyproject.toml
       - run: python -m pip install -e ".[dev]"
+      - name: Assert migration upgrade is guarded
+        shell: bash
+        run: |
+          set +e
+          bash ../../deploy/nas/db-migrations.sh upgrade > /tmp/aegis-migration-guard.log 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 2
+          grep -q "AEGIS_DEPLOYMENT_ENV=staging" /tmp/aegis-migration-guard.log
+      - name: Assert backup restore refuses missing staging confirmation
+        shell: bash
+        run: |
+          set +e
+          env -u AEGIS_DATABASE_URL -u AEGIS_RESTORE_DATABASE_URL -u AEGIS_RESTORE_TARGET_CLASS -u AEGIS_RESTORE_CONFIRM \
+            python ../../deploy/nas/backup-restore-drill.py > /tmp/aegis-backup-guard.log 2>&1
+          status=$?
+          set -e
+          test "$status" -ne 0
+          grep -q "AEGIS_DATABASE_URL" /tmp/aegis-backup-guard.log
       - name: Apply all migrations to PostgreSQL 16
         run: python -m alembic -c alembic.ini upgrade head
       - name: Verify database is at all repository heads
-        run: python scripts/check_migrations.py
+        run: |
+          python scripts/check_migrations.py
+          bash ../../deploy/nas/db-migrations.sh check
       - name: Compile and syntax-check deployment safety tools
         run: |
           python -m compileall -q aegis_edge migrations tests scripts
