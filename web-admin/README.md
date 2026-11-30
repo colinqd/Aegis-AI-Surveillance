@@ -5,20 +5,20 @@ React + TypeScript + Vite console for the site-scoped Edge Admin API.
 ## Runtime requirements
 
 - Node.js 22.12 or later within the Node.js 22 line.
-- npm 10 or later.
-- `package-lock.json` has not yet been committed. Until it is available, use `npm install`; do not use `npm ci` or claim a reproducible dependency graph.
+- npm 10.9.9 (pinned by the `packageManager` field).
+- A committed npm v3 `package-lock.json` is the source of truth for the Web Console dependency graph.
 
 ## Development
 
     cd web-admin
-    npm install
+    npm ci
     npm run dev
 
 The development and preview servers bind to `127.0.0.1` only. Vite proxies `/api` to `http://127.0.0.1:8080` by default. Set `AEGIS_EDGE_PROXY` to override the proxy target. Do not expose the Vite development server on a LAN or the public Internet.
 
 ## Build and test
 
-    npm install
+    npm ci
     npm run test
     npm run build
     npx playwright install --with-deps chromium
@@ -48,11 +48,12 @@ The console does not expose filesystem paths, raw media download, physical delet
 
 ## Dependency security
 
-- Vite, Vitest and Playwright are pinned to patched current release lines.
-- A lockfile must be generated, reviewed and committed before production promotion. CI/Docker currently resolve dependencies without a committed lockfile, so installs are not yet byte-for-byte reproducible.
-- `npm audit` is configured in CI to fail on High/Critical advisories. The post-upgrade audit has not completed successfully yet because recent GitHub Actions jobs failed before runner steps.
-- Review Moderate advisories as well before promoting a production image.
+- The committed `package-lock.json` (lockfile version 3) pins the complete dependency graph.
+- CI and the Docker build use `npm ci`; do not regenerate or hand-edit the lockfile for ordinary builds.
+- The dependency audit workflow runs `npm ci` followed by `npm audit --audit-level=high` and uploads the machine-readable inventory.
+- Audit on 2026-11-30 reported zero info, low, moderate, high or critical advisories for the committed graph. Re-run the audit for every dependency update; this result is a point-in-time snapshot, not a guarantee about future advisories.
+- Review any new advisory and regenerate the lockfile with npm 10.9.9 in a trusted environment before merging dependency changes.
 
 ## Deployment
 
-For same-origin HTTPS hosting, build the provided multi-stage Docker image and run Caddy with the Edge API on the same private container network. See `docs/deployment/nas-web-console.md`.
+The multi-stage Dockerfile installs from the committed lockfile using `npm ci`. See `docs/deployment/nas-web-console.md`.
