@@ -21,21 +21,26 @@ Do not place passwords, bearer tokens, private keys, DB URLs or local network di
 
 ## 1. Deploy prerequisites
 
-1. Create the dedicated NAS recordings directory on the intended storage volume and grant the Edge container UID 10001 write access. Do not use a general shared folder or the container writable layer.
+1. Create the dedicated NAS recordings directory on the intended storage volume and grant the Edge container UID 10001 write access (for a simple POSIX-permission volume, for example: sudo chown 10001:10001 /volume1/aegis-recordings). Do not use a general shared folder or the container writable layer.
 2. Copy deploy/nas/.env.example to deploy/nas/.env, then run chmod 600 deploy/nas/.env. Generate two independent secrets locally with openssl rand -hex 32: use one for AEGIS_POSTGRES_PASSWORD and the other for AEGIS_TOKEN_PEPPER. Never commit or paste the resulting .env values into this public repository.
 3. Confirm AEGIS_DEPLOYMENT_ENV=staging, AEGIS_SOURCE_DATABASE_CLASS=staging and replace the sample AEGIS_RECORDINGS_HOST_PATH with the actual mounted NAS path.
 4. From deploy/nas run ./preflight.sh. It validates both Compose models and confirms the private network will be created by the Edge stack if it does not exist.
 5. Start the private DB and API stack: docker compose --env-file .env -f docker-compose.edge.yml up -d --build postgres edge-api. PostgreSQL and Edge API publish no host ports. PostgreSQL is attached only to the isolated internal database network; Edge API joins that network and the separate Edge/Console proxy network.
-6. Create an empty restore-drill database and export the private environment in the trusted operator shell:
+6. Create an empty restore-drill database and export the private environment in a trusted operator shell:
    
        set -a
        source .env
        set +a
        docker exec "$AEGIS_POSTGRES_CONTAINER" createdb -U "$AEGIS_POSTGRES_USER" "${AEGIS_POSTGRES_DB}_restore_drill"
+       export AEGIS_DATABASE_URL="postgresql://${AEGIS_POSTGRES_USER}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB}"
+       export AEGIS_RESTORE_DATABASE_URL="postgresql://${AEGIS_POSTGRES_USER}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB}_restore_drill"
+       export AEGIS_RESTORE_TARGET_CLASS=isolated-staging
+       export AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE
+       export AEGIS_BACKUP_DIR=/volume1/aegis-backups/restore-drill
    
-   Set AEGIS_DATABASE_URL and AEGIS_RESTORE_DATABASE_URL in that shell using the staging PostgreSQL DSNs (host name postgres, port 5432, source DB and the newly created _restore_drill DB). Run the backup/restore tool with AEGIS_RESTORE_TARGET_CLASS=isolated-staging and AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE. This first-boot drill verifies a clean empty database can be backed up and restored; on later upgrades it verifies the current schema/data. The tool runs PostgreSQL utilities inside the private Postgres container and does not publish a DB port.
-7. Only after the drill exits PASS and its dump/checksum are recorded, set AEGIS_BACKUP_VERIFIED=true and run the guarded db-migrations.sh upgrade command. Do not run it against production.
-8. Start the web console using the separate docker-compose.yml. It joins only the Edge/Console proxy network and publishes Caddy ports 80/443. PostgreSQL remains isolated on the DB-only network.
+   Run python3 backup-restore-drill.py from deploy/nas. The first-boot drill verifies an empty database can be backed up/restored before initial migrations; on later upgrades it verifies the current schema/data. The tool runs PostgreSQL utilities inside the private Postgres container and does not publish a DB port. Store the dump only on an encrypted NAS volume; the script sets restrictive file permissions but does not encrypt the archive.
+7. Only after the drill exits PASS and its dump/checksum are recorded, export AEGIS_BACKUP_VERIFIED=true and run ./db-migrations.sh upgrade from deploy/nas. Do not run it against production. Then run ./db-migrations.sh check and ./staging-preflight.sh again.
+8. Start the web console using the separate docker-compose.yml: docker compose --env-file .env -f docker-compose.yml up -d --build. It joins only the Edge/Console proxy network and publishes Caddy ports 80/443. PostgreSQL remains isolated on the DB-only network.
 
 ## 2. Verify runtime and migrations
 
@@ -45,7 +50,8 @@ From repository root, set these operator environment variables in a trusted shel
 - AEGIS_POSTGRES_CONTAINER — PostgreSQL container name
 - AEGIS_RECORDINGS_HOST_PATH — actual host bind-mount source
 - AEGIS_RECORDINGS_CONTAINER_PATH=/var/lib/aegis
-- AEGIS_DOCKER_NETWORK — shared private Docker network
+- AEGIS_DOCKER_NETWORK — Edge/Console proxy network
+- AEGIS_DB_DOCKER_NETWORK — internal database-only network
 
 Then run:
 
@@ -55,7 +61,7 @@ Then run:
     ./preflight.sh
     ./staging-preflight.sh
 
-The staging preflight checks private network membership, no host-published DB/API ports, PostgreSQL readiness, Edge API loopback health and the exact read-write recordings mount source/destination. It prints no DB URL or token.
+The staging preflight checks that Edge API joins both the database and proxy networks, PostgreSQL joins only the isolated DB network, neither publishes a host port, PostgreSQL is ready, Edge API is healthy, the configured secret/disable-delete guards are present, and the recordings mount source/destination is exact and writable by container UID 10001. It prints no DB URL or token.
 
 Check Alembic drift from repository root:
 
@@ -72,7 +78,7 @@ The upgrade command refuses to run unless the staging environment, explicit conf
 
 ## 3. PostgreSQL backup and isolated restore drill
 
-Use deploy/nas/backup-restore-drill.py only with PostgreSQL client tools installed, a staging source database and an explicitly separate, empty restore database. The restore DB name must end with _restore_drill.
+Use deploy/nas/backup-restore-drill.py only with a staging source database and an explicitly separate, already-created empty restore database. The restore DB name must end with _restore_drill. When AEGIS_POSTGRES_CONTAINER is set, PostgreSQL client utilities run inside that container; they are not required on the NAS host.
 
 Required operator environment:
 
