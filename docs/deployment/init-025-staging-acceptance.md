@@ -58,7 +58,7 @@ When the backup is verified and the operator has approved the staging migration:
     AEGIS_BACKUP_VERIFIED=true \
       ./deploy/nas/db-migrations.sh upgrade
 
-The upgrade command refuses to run unless both explicit staging guards are set. It applies all repository heads and verifies the live DB head set matches the migration graph.
+The upgrade command refuses to run unless the staging environment, explicit confirmation string and verified-backup flag are all set. It applies all repository heads and verifies the live DB head set matches the migration graph.
 
 ## 3. PostgreSQL backup and isolated restore drill
 
