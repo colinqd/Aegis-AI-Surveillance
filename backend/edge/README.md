@@ -152,3 +152,15 @@ The collector writes physical volume usage, indexed recording bytes, active rese
 - Site Admin may release Legal Holds; Operator may place but not release them. Release reason and actor are retained in the existing recording-retention audit table.
 - Capacity metrics distinguish physical volume usage from indexed recording bytes and active quota reservations; they are not interchangeable.
 - This phase provides authenticated APIs and the data contract for a management UI. A polished React/Tauri admin UI, OIDC/MFA, approval workflows, immutable external audit export, and PostgreSQL concurrency/security review remain follow-up work.
+
+
+## INIT-025 staging migration verification
+
+In a trusted operator environment with the staging database URL and token pepper available:
+
+- Apply migrations only after a verified staging backup: run the guarded command in deploy/nas/db-migrations.sh with AEGIS_DEPLOYMENT_ENV=staging, AEGIS_BACKUP_VERIFIED=true and the explicit AEGIS_CONFIRM_MIGRATION_UPGRADE=UPGRADE_STAGING_DATABASE confirmation.
+- Check drift without changing the schema: run deploy/nas/db-migrations.sh check.
+- The verifier compares the database's applied Alembic revision set to every repository head. A mismatch blocks staging acceptance.
+- Edge CI now applies every migration to an ephemeral PostgreSQL 16 service and runs this verifier before tests; SQLite unit tests alone are not treated as database migration verification.
+
+Do not run the staging upgrade command against production. Production migrations require a separately reviewed change and a verified production backup/restore procedure.
