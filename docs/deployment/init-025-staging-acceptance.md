@@ -1,0 +1,139 @@
+# INIT-025 — NAS Staging Deployment and Operational Acceptance
+
+## Goal and scope
+
+INIT-025 moves Aegis from CI-validated code to a controlled, site-local staging deployment. It does not make the product production-ready by itself. Staging must use a dedicated site, dedicated site users/device, isolated PostgreSQL restore target and disposable recording test volume. Do not use a production database or recording volume for destructive tests.
+
+## 0. Required deployment facts
+
+Record, in the operator's private change ticket (not in Git):
+
+- NAS model / OS / Docker version / storage filesystem
+- Staging hostname and DNS A/AAAA results
+- Edge API container name, PostgreSQL container name and shared private Docker network
+- Host recording volume path and container mount path
+- Site UUID, test device ID and three staging site-user IDs/roles
+- TLS mode: public ACME or approved internal CA
+- Encrypted backup destination and retention owner
+- Rollback image digest and previous known-good config
+
+Do not place passwords, bearer tokens, private keys, DB URLs or local network diagrams in this repository.
+
+## 1. Deploy prerequisites
+
+1. Prepare PostgreSQL 15+ and Edge API on a private Docker network. Do not publish PostgreSQL or Edge API host ports.
+2. Mount the dedicated NAS recording volume into the Edge API container at /var/lib/aegis; the container must have AEGIS_REQUIRE_RECORDINGS_MOUNT=true.
+3. Set AEGIS_DATABASE_URL, AEGIS_TOKEN_PEPPER (at least 32 random characters), recording path and NAS reserve in the Edge API runtime's secret environment. Do not use .env.example values.
+4. Create the private network and start the existing Edge API/PostgreSQL stack.
+5. Apply migrations only after the staging backup is verified.
+
+## 2. Verify runtime and migrations
+
+From repository root, set these operator environment variables in a trusted shell:
+
+- AEGIS_EDGE_CONTAINER — Edge API container name
+- AEGIS_POSTGRES_CONTAINER — PostgreSQL container name
+- AEGIS_RECORDINGS_HOST_PATH — actual host bind-mount source
+- AEGIS_RECORDINGS_CONTAINER_PATH=/var/lib/aegis
+- AEGIS_DOCKER_NETWORK — shared private Docker network
+
+Then run:
+
+    cd deploy/nas
+    cp .env.example .env
+    # Edit .env with staging hostname, email, upstream and network.
+    ./preflight.sh
+    ./staging-preflight.sh
+
+The staging preflight checks private network membership, no host-published DB/API ports, PostgreSQL readiness, Edge API loopback health and the exact read-write recordings mount source/destination. It prints no DB URL or token.
+
+Check Alembic drift from repository root:
+
+    ./deploy/nas/db-migrations.sh check
+
+When the backup is verified and the operator has approved the staging migration:
+
+    AEGIS_DEPLOYMENT_ENV=staging \
+    AEGIS_CONFIRM_MIGRATION_UPGRADE=UPGRADE_STAGING_DATABASE \
+      ./deploy/nas/db-migrations.sh upgrade
+
+The upgrade command refuses to run unless both explicit staging guards are set. It applies all repository heads and verifies the live DB head set matches the migration graph.
+
+## 3. PostgreSQL backup and isolated restore drill
+
+Use deploy/nas/backup-restore-drill.py only with PostgreSQL client tools installed, a staging source database and an explicitly separate, empty restore database. The restore DB name must end with _restore_drill.
+
+Required operator environment:
+
+- AEGIS_DEPLOYMENT_ENV=staging
+- AEGIS_SOURCE_DATABASE_CLASS=staging
+- AEGIS_DATABASE_URL — staging source DSN
+- AEGIS_RESTORE_DATABASE_URL — empty restore target DSN
+- AEGIS_RESTORE_TARGET_CLASS=isolated-staging
+- AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE
+- AEGIS_BACKUP_DIR — private encrypted/ACL-restricted NAS backup directory
+
+Run:
+
+    python3 deploy/nas/backup-restore-drill.py
+
+The tool creates a mode-0600 custom-format dump, refuses a non-empty target, does not drop/create/clean a database, restores to the target and compares Alembic revision sets. The dump contains site metadata and must be protected. It does not back up MP4 recordings or replace a separate recordings-volume backup.
+
+For recording media, take a NAS-native snapshot/backup of the staging volume into a separate test target; restore a small approved sample to an isolated directory, then run the existing read-only integrity scanner against the restored sample/index. Never overwrite live indexed paths during a drill.
+
+## 4. Console TLS and site RBAC
+
+After starting web-console, run:
+
+    cd deploy/nas
+    ./tls-check.sh
+
+The script checks DNS, HTTP-to-HTTPS redirect, TLS chain validation, hostname SAN, more than 30 days certificate validity, HTTPS health and required security headers. For internal Caddy TLS, export AEGIS_TLS_CA_FILE pointing to the trusted root certificate. Never use curl -k.
+
+Then run acceptance.sh separately for each of the three staging identities, setting AEGIS_SITE_ID, AEGIS_SITE_USER_ID, AEGIS_SITE_USER_TOKEN and AEGIS_EXPECTED_ROLE=viewer|operator|site_admin in a trusted shell. If internal CA is used, also set AEGIS_TLS_CA_FILE; the acceptance script validates TLS using that CA.
+
+Expected negative checks:
+- Unauthenticated: 401
+- Wrong-site identity: 403
+- Viewer Legal Hold placement: 403
+- Operator Legal Hold release: 403
+- Site Admin audit access: 200
+
+The script uses short-lived mode-0600 curl config and does not store tokens in the repository. It does not intentionally create/release a hold or modify storage/retention policy.
+
+## 5. Data protection checks
+
+- Confirm Edge API AEGIS_RECORDING_DELETION_ENABLED=false.
+- Confirm backup/snapshot retention is independent of the app's 7-day trash grace period.
+- Inspect GET /api/v1/admin/sites/{site_id}/retention/preview; verify preview_only, no automatic deletion and all Legal Hold/manual-protection exclusions.
+- Run an integrity scan in read-only mode before and after restoring the media sample. Record counts for OK, MISSING, SIZE_MISMATCH, HASH_MISMATCH, PATH_UNSAFE and ORPHAN_FILE. Do not use persist/apply or delete/adopt modes during the initial drill.
+- Verify upload quota and free-space reserve using a disposable test segment; do not fill the NAS volume to test error handling.
+- Schedule aegis_edge.capacity_snapshot every 15 minutes and verify the capacity history endpoint returns actual saved points.
+
+## 6. Android device gate
+
+The current Android code does not yet wire the foreground service to CameraX recording or the NAS sync worker end to end. Therefore INIT-025 cannot claim a 24-hour phone-to-NAS soak. Follow android/docs/INIT-025-physical-device-soak.md; complete the 30-minute lifecycle smoke test now, and only schedule the 24-hour recording soak after the integration gate is implemented and independently tested.
+
+## 7. Acceptance decision
+
+Staging is accepted only when all applicable checks are evidenced:
+
+- [ ] PostgreSQL is ready and all Alembic heads are applied
+- [ ] Edge API is healthy and recording mount is exact/read-write
+- [ ] DB/API have no host-published ports
+- [ ] Backup dump exists, checksum recorded, and isolated restore passes
+- [ ] Separate NAS recording snapshot/sample restore passes integrity verification
+- [ ] HTTP redirects to HTTPS; hostname, trust chain and certificate expiry pass
+- [ ] Viewer, Operator and Site Admin negative/positive RBAC checks pass
+- [ ] Legal Hold / retention preview / no-delete gates pass
+- [ ] Capacity history contains real scheduled samples
+- [ ] Android smoke/soak result is accurately recorded; no 24/7 claim before end-to-end integration
+
+A failed critical item blocks promotion. Attach sanitized command output, report files, image digests and operator sign-off to the private change ticket, not this public repository.
+
+## 8. Rollback
+
+1. Stop the web console and revert to the previous immutable image digest, retaining Caddy /data and /config.
+2. Do not downgrade Alembic migrations automatically. Restore PostgreSQL only to a separate database and follow the site's reviewed recovery procedure.
+3. Never roll back by deleting or overwriting recording media. Keep NAS snapshots intact until data integrity and legal-hold status are reconciled.
+4. Record incident timeline, exact commit/image digest, migration head, backup checksum and recovery operator.
