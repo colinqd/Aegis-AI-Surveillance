@@ -22,12 +22,20 @@ Do not place passwords, bearer tokens, private keys, DB URLs or local network di
 ## 1. Deploy prerequisites
 
 1. Create the dedicated NAS recordings directory on the intended storage volume and grant the Edge container UID 10001 write access. Do not use a general shared folder or the container writable layer.
-2. Copy deploy/nas/.env.example to deploy/nas/.env. Generate two independent secrets locally with openssl rand -hex 32: use one for AEGIS_POSTGRES_PASSWORD and the other for AEGIS_TOKEN_PEPPER. Never commit or paste the resulting .env values into this public repository.
+2. Copy deploy/nas/.env.example to deploy/nas/.env, then run chmod 600 deploy/nas/.env. Generate two independent secrets locally with openssl rand -hex 32: use one for AEGIS_POSTGRES_PASSWORD and the other for AEGIS_TOKEN_PEPPER. Never commit or paste the resulting .env values into this public repository.
 3. Confirm AEGIS_DEPLOYMENT_ENV=staging, AEGIS_SOURCE_DATABASE_CLASS=staging and replace the sample AEGIS_RECORDINGS_HOST_PATH with the actual mounted NAS path.
 4. From deploy/nas run ./preflight.sh. It validates both Compose models and confirms the private network will be created by the Edge stack if it does not exist.
-5. Start the private DB and API stack: docker compose --env-file .env -f docker-compose.edge.yml up -d --build postgres edge-api. PostgreSQL and Edge API publish no host ports; Edge API is attached only to the shared private Docker network.
-6. After verifying a staging backup/restore drill, apply migrations with the guarded db-migrations.sh upgrade command. Do not run it against production.
-7. Start the web console using the separate docker-compose.yml. It joins the already-created private network and publishes only Caddy ports 80/443.
+5. Start the private DB and API stack: docker compose --env-file .env -f docker-compose.edge.yml up -d --build postgres edge-api. PostgreSQL and Edge API publish no host ports. PostgreSQL is attached only to the isolated internal database network; Edge API joins that network and the separate Edge/Console proxy network.
+6. Create an empty restore-drill database and export the private environment in the trusted operator shell:
+   
+       set -a
+       source .env
+       set +a
+       docker exec "$AEGIS_POSTGRES_CONTAINER" createdb -U "$AEGIS_POSTGRES_USER" "${AEGIS_POSTGRES_DB}_restore_drill"
+   
+   Set AEGIS_DATABASE_URL and AEGIS_RESTORE_DATABASE_URL in that shell using the staging PostgreSQL DSNs (host name postgres, port 5432, source DB and the newly created _restore_drill DB). Run the backup/restore tool with AEGIS_RESTORE_TARGET_CLASS=isolated-staging and AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE. This first-boot drill verifies a clean empty database can be backed up and restored; on later upgrades it verifies the current schema/data. The tool runs PostgreSQL utilities inside the private Postgres container and does not publish a DB port.
+7. Only after the drill exits PASS and its dump/checksum are recorded, set AEGIS_BACKUP_VERIFIED=true and run the guarded db-migrations.sh upgrade command. Do not run it against production.
+8. Start the web console using the separate docker-compose.yml. It joins only the Edge/Console proxy network and publishes Caddy ports 80/443. PostgreSQL remains isolated on the DB-only network.
 
 ## 2. Verify runtime and migrations
 
@@ -75,13 +83,13 @@ Required operator environment:
 - AEGIS_RESTORE_DATABASE_URL — empty restore target DSN
 - AEGIS_RESTORE_TARGET_CLASS=isolated-staging
 - AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE
-- AEGIS_BACKUP_DIR — private encrypted/ACL-restricted NAS backup directory
+- AEGIS_BACKUP_DIR — private directory on an encrypted NAS volume with restrictive ACLs (the script enforces mode 0600 but does not encrypt the dump itself)
 
 Run:
 
     python3 deploy/nas/backup-restore-drill.py
 
-The tool uses docker exec to run pg_dump, pg_restore and psql inside the private PostgreSQL container when AEGIS_POSTGRES_CONTAINER is set; no DB port is published. It creates a mode-0600 custom-format dump, refuses a non-empty target, does not drop/create/clean a database, restores to the target and compares Alembic revision sets. The dump contains site metadata and must be protected. It does not back up MP4 recordings or replace a separate recordings-volume backup.
+The tool uses docker exec to run pg_dump, pg_restore and psql inside the private PostgreSQL container when AEGIS_POSTGRES_CONTAINER is set; no DB port is published. It creates a mode-0600 custom-format dump, refuses a non-empty target, does not drop/create/clean a database, restores to the target and compares Alembic revision sets and user-relation counts. The dump is not encrypted by the script; store it only on an encrypted NAS volume with restrictive ACLs. The dump contains site metadata and must be protected. It does not back up MP4 recordings or replace a separate recordings-volume backup.
 
 For recording media, take a NAS-native snapshot/backup of the staging volume into a separate test target; restore a small approved sample to an isolated directory, then run the existing read-only integrity scanner against the restored sample/index. Never overwrite live indexed paths during a drill.
 
