@@ -55,11 +55,11 @@ echo "PASS: PostgreSQL accepts readiness checks"
 docker exec "$AEGIS_EDGE_CONTAINER" python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=5); assert r.status == 200'
 echo "PASS: Edge API local health endpoint"
 
-EDGE_ENV="$(docker inspect -f '{{json .Config.Env}}' "$AEGIS_EDGE_CONTAINER")"
-python3 - "$EDGE_ENV" <<'PY'
-import json, sys
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$AEGIS_EDGE_CONTAINER" |
+python3 -c '
+import sys
 values = {}
-for item in json.loads(sys.argv[1] or "[]"):
+for item in sys.stdin.read().splitlines():
     key, sep, value = item.partition("=")
     if sep:
         values[key] = value
@@ -72,7 +72,7 @@ if values.get("AEGIS_RECORDING_DELETION_ENABLED", "false").lower() == "true":
 if values.get("AEGIS_REQUIRE_RECORDINGS_MOUNT", "true").lower() != "true":
     raise SystemExit("FAIL: AEGIS_REQUIRE_RECORDINGS_MOUNT must remain true")
 print("PASS: Edge API database/pepper configuration present; deletion remains disabled; mount guard enabled")
-PY
+'
 
 HOST_PATH="$(realpath -e "$AEGIS_RECORDINGS_HOST_PATH")"
 [[ -d "$HOST_PATH" ]] || { echo "FAIL: recording host path is not a directory." >&2; exit 1; }
