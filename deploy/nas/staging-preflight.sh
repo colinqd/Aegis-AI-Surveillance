@@ -22,29 +22,29 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required." >&2; exit 2;
 docker info >/dev/null
 docker compose version >/dev/null
 NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
-docker network inspect "$NETWORK" >/dev/null
-
-NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
 DB_NETWORK="${AEGIS_DB_DOCKER_NETWORK:-aegis-db}"
 
-for pair in "$AEGIS_EDGE_CONTAINER:$NETWORK" "$AEGIS_POSTGRES_CONTAINER:$DB_NETWORK"; do
-  CONTAINER="${pair%%:*}"
-  EXPECTED_NETWORK="${pair#*:}"
+for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
   RUNNING="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)"
   [[ "$RUNNING" == "true" ]] || { echo "FAIL: container is not running: $CONTAINER" >&2; exit 1; }
-  NETWORKS="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$CONTAINER")"
-  python3 - "$NETWORKS" "$EXPECTED_NETWORK" "$NETWORK" "$CONTAINER" <<'PY'
-import json, sys
-networks, expected, proxy, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-if expected not in networks:
-    raise SystemExit(f"FAIL: {name} is not connected to expected network {expected}")
-if name != sys.argv[4]:
-    raise SystemExit("FAIL: invalid container name")
-if name == "postgres" and proxy in networks:
-    raise SystemExit("FAIL: PostgreSQL must not be connected to the Edge/Console proxy network")
-print(f"PASS: {name} is connected to {expected}")
-PY
 done
+
+EDGE_NETWORKS="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$AEGIS_EDGE_CONTAINER")"
+POSTGRES_NETWORKS="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$AEGIS_POSTGRES_CONTAINER")"
+python3 - "$EDGE_NETWORKS" "$POSTGRES_NETWORKS" "$NETWORK" "$DB_NETWORK" <<'PY'
+import json, sys
+edge_networks, db_networks = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+proxy, database = sys.argv[3], sys.argv[4]
+if proxy not in edge_networks:
+    raise SystemExit(f"FAIL: Edge API is not connected to proxy network {proxy}")
+if database not in edge_networks:
+    raise SystemExit(f"FAIL: Edge API is not connected to database network {database}")
+if database not in db_networks:
+    raise SystemExit(f"FAIL: PostgreSQL is not connected to isolated database network {database}")
+if proxy in db_networks:
+    raise SystemExit("FAIL: PostgreSQL must not be connected to the Edge/Console proxy network")
+print(f"PASS: Edge API is on {proxy} and {database}; PostgreSQL is isolated on {database}")
+PY
 
 # Edge API and PostgreSQL must not publish host ports; only Caddy publishes 80/443.
 for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
