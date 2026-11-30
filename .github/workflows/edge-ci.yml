@@ -88,4 +88,47 @@ jobs:
           bash -n ../../deploy/nas/acceptance.sh
       - name: Build non-root Edge API image
         run: docker build -t aegis-edge-api:ci .
+      - name: Exercise private-container PostgreSQL backup and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKUP_DIR="$(mktemp -d)"
+          cleanup() {
+            docker rm -f aegis-backup-postgres >/dev/null 2>&1 || true
+            rm -rf "$BACKUP_DIR"
+          }
+          trap cleanup EXIT
+
+          docker run -d --name aegis-backup-postgres \
+            -e POSTGRES_DB=aegis_edge \
+            -e POSTGRES_USER=aegis \
+            -e POSTGRES_PASSWORD=ci-only-password \
+            -p 127.0.0.1:5433:5432 postgres:16
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec aegis-backup-postgres pg_isready -U aegis -d aegis_edge >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+
+          CI_DB_URL="postgresql+psycopg://aegis:ci-only-password@127.0.0.1:5433/aegis_edge"
+          AEGIS_DATABASE_URL="$CI_DB_URL" python -m alembic -c alembic.ini upgrade head
+          docker exec aegis-backup-postgres createdb -U aegis -O aegis aegis_edge_restore_drill
+
+          AEGIS_DEPLOYMENT_ENV=staging \
+          AEGIS_SOURCE_DATABASE_CLASS=staging \
+          AEGIS_POSTGRES_CONTAINER=aegis-backup-postgres \
+          AEGIS_DATABASE_URL="$CI_DB_URL" \
+          AEGIS_RESTORE_DATABASE_URL="postgresql://aegis:ci-only-password@127.0.0.1:5433/aegis_edge_restore_drill" \
+          AEGIS_RESTORE_TARGET_CLASS=isolated-staging \
+          AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE \
+          AEGIS_BACKUP_DIR="$BACKUP_DIR" \
+            python ../../deploy/nas/backup-restore-drill.py
+
+          RESTORED_HEAD="$(docker exec aegis-backup-postgres psql -U aegis -d aegis_edge_restore_drill -X -A -t -c 'SELECT version_num FROM alembic_version')"
+          test "$RESTORED_HEAD" = "0008_site_admin_rbac"
       - run: python -m pytest -q
