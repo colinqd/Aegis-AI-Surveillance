@@ -61,6 +61,8 @@ def main() -> int:
         fail("Set AEGIS_DATABASE_URL and AEGIS_RESTORE_DATABASE_URL in the trusted operator environment.")
     if os.environ.get("AEGIS_DEPLOYMENT_ENV") != "staging" or os.environ.get("AEGIS_SOURCE_DATABASE_CLASS") != "staging":
         fail("Backup source must be explicitly classified as staging; set AEGIS_DEPLOYMENT_ENV=staging and AEGIS_SOURCE_DATABASE_CLASS=staging.")
+    if os.environ.get("AEGIS_DEPLOYMENT_ENV") != "staging" or os.environ.get("AEGIS_SOURCE_DATABASE_CLASS") != "staging":
+        fail("Backup source must be explicitly classified as staging; set AEGIS_DEPLOYMENT_ENV=staging and AEGIS_SOURCE_DATABASE_CLASS=staging.")
     if os.environ.get("AEGIS_RESTORE_TARGET_CLASS") != "isolated-staging":
         fail("Set AEGIS_RESTORE_TARGET_CLASS=isolated-staging only for a disposable isolated staging database.")
     if os.environ.get("AEGIS_RESTORE_CONFIRM") != CONFIRM:
