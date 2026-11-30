@@ -44,37 +44,21 @@ Do not place passwords, bearer tokens, private keys, DB URLs or local network di
 
 ## 2. Verify runtime and migrations
 
-From repository root, set these operator environment variables in a trusted shell:
+After both Edge API/PostgreSQL and the web-console stack have started, run from the repository root:
 
-- AEGIS_EDGE_CONTAINER — Edge API container name
-- AEGIS_POSTGRES_CONTAINER — PostgreSQL container name
-- AEGIS_RECORDINGS_HOST_PATH — actual host bind-mount source
-- AEGIS_RECORDINGS_CONTAINER_PATH=/var/lib/aegis
-- AEGIS_DOCKER_NETWORK — Edge/Console proxy network
-- AEGIS_DB_DOCKER_NETWORK — internal database-only network
-
-Then run:
-
-    cd deploy/nas
-    cp .env.example .env
-    # Edit .env with staging hostname, email, upstream and network.
-    ./preflight.sh
-    ./staging-preflight.sh
-
-The staging preflight checks that Edge API joins both the database and proxy networks, PostgreSQL joins only the isolated DB network, neither publishes a host port, PostgreSQL is ready, Edge API is healthy, the configured secret/disable-delete guards are present, and the recordings mount source/destination is exact and writable by container UID 10001. It prints no DB URL or token.
-
-Check Alembic drift from repository root:
-
+    ./deploy/nas/staging-preflight.sh
     ./deploy/nas/db-migrations.sh check
 
-When the backup is verified and the operator has approved the staging migration:
+The runtime preflight checks that Edge API joins both the database and proxy networks, PostgreSQL joins only the isolated DB network, neither publishes a host port, PostgreSQL is ready, Edge API is healthy, the configured secret/disable-delete guards are present, and the recordings mount source/destination is exact and writable by container UID 10001. It prints no DB URL or token.
 
-    AEGIS_DEPLOYMENT_ENV=staging \
-    AEGIS_CONFIRM_MIGRATION_UPGRADE=UPGRADE_STAGING_DATABASE \
+The migration check compares the database's applied Alembic revision set with every head in the repository. A mismatch is a staging acceptance failure. After the backup/restore drill is PASS and the operator has approved the staging migration, run from deploy/nas:
+
     AEGIS_BACKUP_VERIFIED=true \
-      ./deploy/nas/db-migrations.sh upgrade
+    AEGIS_CONFIRM_MIGRATION_UPGRADE=UPGRADE_STAGING_DATABASE \
+      ./db-migrations.sh upgrade
+    ./db-migrations.sh check
 
-The upgrade command refuses to run unless the staging environment, explicit confirmation string and verified-backup flag are all set. It applies all repository heads and verifies the live DB head set matches the migration graph.
+The upgrade command refuses to run unless the private .env classifies this deployment as staging and both the explicit confirmation string and verified-backup flag are present. It applies all repository heads and verifies the live DB head set matches the migration graph.
 
 ## 3. PostgreSQL backup and isolated restore drill
 
