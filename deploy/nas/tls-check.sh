@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/.env" ]]; then
+  chmod 600 "$SCRIPT_DIR/.env"
+  set -a
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/.env"
+  set +a
+fi
 : "${AEGIS_HOSTNAME:?Set AEGIS_HOSTNAME to the deployed console hostname}"
 command -v curl >/dev/null 2>&1 || { echo "curl is required." >&2; exit 2; }
 command -v openssl >/dev/null 2>&1 || { echo "openssl is required." >&2; exit 2; }
