@@ -10,6 +10,7 @@ WORKDIR /app
 COPY pyproject.toml alembic.ini ./
 COPY aegis_edge ./aegis_edge
 COPY migrations ./migrations
+COPY scripts ./scripts
 
 RUN python -m pip install --no-cache-dir . \
     && groupadd --system --gid 10001 aegis \
