@@ -114,33 +114,44 @@ def write_dump(dump_path: Path, source: dict[str, str], container: str | None) -
         run_host(command, source)
 
 
-def inspect_dump(dump_path: Path, source: dict[str, str], container: str | None) -> None:
-    if container:
-        with dump_path.open("rb") as input_file:
-            result = subprocess.run(
-                ["docker", "exec", "-i", container, "pg_restore", "--list", "-"],
-                stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-            )
+def stage_dump_in_container(dump_path: Path, container: str) -> str:
+    # pg_restore expects a filesystem path (it does not treat "-" as stdin).
+    # Copy the archive via docker exec stdin to a mode-0600 temporary file.
+    remote_path = f"/tmp/{dump_path.name}"
+    with dump_path.open("rb") as input_file:
+        result = subprocess.run(
+            ["docker", "exec", "-i", container, "sh", "-c", 'umask 077; cat > "$1"', "sh", remote_path],
+            stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+    if result.returncode:
+        fail(f"Could not stage backup archive inside PostgreSQL container: {result.stderr.decode(errors='replace').strip()}")
+    return remote_path
+
+
+def inspect_dump(dump_path: Path, source: dict[str, str], container: str | None, remote_path: str | None) -> None:
+    if container and remote_path:
+        result = subprocess.run(
+            ["docker", "exec", container, "pg_restore", "--list", remote_path],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
         if result.returncode:
-            fail(f"pg_restore --list in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
+            fail(f"pg_restore --list in PostgreSQL container failed: {result.stderr.strip()}")
     else:
         run_host(["pg_restore", "--list", str(dump_path)], source, capture=True)
 
 
-def restore_dump(dump_path: Path, target: dict[str, str], container: str | None) -> None:
-    if container:
-        command = [
-            "docker", "exec", "-i", container, "pg_restore", "--exit-on-error",
-            "--no-owner", "--no-acl", "--username", target["PGUSER"],
-            "--dbname", target["PGDATABASE"], "-",
-        ]
-        with dump_path.open("rb") as input_file:
-            result = subprocess.run(
-                command, stdin=input_file, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, check=False,
-            )
+def restore_dump(dump_path: Path, target: dict[str, str], container: str | None, remote_path: str | None) -> None:
+    if container and remote_path:
+        result = subprocess.run(
+            [
+                "docker", "exec", container, "pg_restore", "--exit-on-error",
+                "--no-owner", "--no-acl", "--username", target["PGUSER"],
+                "--dbname", target["PGDATABASE"], remote_path,
+            ],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
         if result.returncode:
-            fail(f"pg_restore in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
+            fail(f"pg_restore in PostgreSQL container failed: {result.stderr.strip()}")
     else:
         run_host([
             "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
@@ -219,10 +230,21 @@ def main() -> int:
     os.chmod(dump_path, 0o600)
     if dump_path.stat().st_size == 0:
         fail("Backup file is empty.")
-    inspect_dump(dump_path, source, container)
 
-    print("Restoring into the explicitly named empty staging database...")
-    restore_dump(dump_path, target, container)
+    remote_dump_path = None
+    try:
+        if container:
+            remote_dump_path = stage_dump_in_container(dump_path, container)
+        inspect_dump(dump_path, source, container, remote_dump_path)
+
+        print("Restoring into the explicitly named empty staging database...")
+        restore_dump(dump_path, target, container, remote_dump_path)
+    finally:
+        if container and remote_dump_path:
+            subprocess.run(
+                ["docker", "exec", container, "rm", "-f", "--", remote_dump_path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            )
 
     target_revision = scalar(revision_query, target, container)
     target_table_count = int(scalar(relation_query, target, container) or "0")
