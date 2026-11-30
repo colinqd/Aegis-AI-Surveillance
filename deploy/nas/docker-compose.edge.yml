@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
-      - edge_backend
+      - database_private
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${AEGIS_POSTGRES_USER:-aegis} -d ${AEGIS_POSTGRES_DB:-aegis_edge}"]
       interval: 10s
@@ -53,7 +53,8 @@ services:
         source: ${AEGIS_RECORDINGS_HOST_PATH:?Set AEGIS_RECORDINGS_HOST_PATH to the dedicated NAS recording volume}
         target: /var/lib/aegis
     networks:
-      - edge_backend
+      - database_private
+      - edge_proxy
     expose:
       - "8080"
     read_only: true
@@ -77,7 +78,11 @@ services:
         max-file: "5"
 
 networks:
-  edge_backend:
+  database_private:
+    name: ${AEGIS_DB_DOCKER_NETWORK:-aegis-db}
+    driver: bridge
+    internal: true
+  edge_proxy:
     name: ${AEGIS_DOCKER_NETWORK:-aegis-net}
     driver: bridge
 
