@@ -42,7 +42,7 @@ for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
   PORTS="$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$CONTAINER")"
   python3 - "$PORTS" "$CONTAINER" <<'PY'
 import json, sys
-ports, name = json.loads(sys.argv[1] or "{}"), sys.argv[2]
+ports, name = (json.loads(sys.argv[1] or "{}") or {}), sys.argv[2]
 published = {port: mappings for port, mappings in ports.items() if mappings}
 if published:
     raise SystemExit(f"FAIL: {name} publishes host ports: {published}")
@@ -54,6 +54,25 @@ docker exec "$AEGIS_POSTGRES_CONTAINER" sh -lc 'pg_isready' >/dev/null
 echo "PASS: PostgreSQL accepts readiness checks"
 docker exec "$AEGIS_EDGE_CONTAINER" python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=5); assert r.status == 200'
 echo "PASS: Edge API local health endpoint"
+
+EDGE_ENV="$(docker inspect -f '{{json .Config.Env}}' "$AEGIS_EDGE_CONTAINER")"
+python3 - "$EDGE_ENV" <<'PY'
+import json, sys
+values = {}
+for item in json.loads(sys.argv[1] or "[]"):
+    key, sep, value = item.partition("=")
+    if sep:
+        values[key] = value
+if not values.get("AEGIS_DATABASE_URL"):
+    raise SystemExit("FAIL: AEGIS_DATABASE_URL is not configured in the Edge API container")
+if len(values.get("AEGIS_TOKEN_PEPPER", "")) < 32:
+    raise SystemExit("FAIL: AEGIS_TOKEN_PEPPER is missing or shorter than 32 characters")
+if values.get("AEGIS_RECORDING_DELETION_ENABLED", "false").lower() == "true":
+    raise SystemExit("FAIL: recording deletion is enabled; staging preflight requires it to remain disabled")
+if values.get("AEGIS_REQUIRE_RECORDINGS_MOUNT", "true").lower() != "true":
+    raise SystemExit("FAIL: AEGIS_REQUIRE_RECORDINGS_MOUNT must remain true")
+print("PASS: Edge API database/pepper configuration present; deletion remains disabled; mount guard enabled")
+PY
 
 HOST_PATH="$(realpath -e "$AEGIS_RECORDINGS_HOST_PATH")"
 [[ -d "$HOST_PATH" ]] || { echo "FAIL: recording host path is not a directory." >&2; exit 1; }
