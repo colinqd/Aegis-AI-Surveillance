@@ -24,15 +24,24 @@ docker compose version >/dev/null
 NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
 docker network inspect "$NETWORK" >/dev/null
 
-for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
+NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
+DB_NETWORK="${AEGIS_DB_DOCKER_NETWORK:-aegis-db}"
+
+for pair in "$AEGIS_EDGE_CONTAINER:$NETWORK" "$AEGIS_POSTGRES_CONTAINER:$DB_NETWORK"; do
+  CONTAINER="${pair%%:*}"
+  EXPECTED_NETWORK="${pair#*:}"
   RUNNING="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)"
   [[ "$RUNNING" == "true" ]] || { echo "FAIL: container is not running: $CONTAINER" >&2; exit 1; }
   NETWORKS="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$CONTAINER")"
-  python3 - "$NETWORKS" "$NETWORK" "$CONTAINER" <<'PY'
+  python3 - "$NETWORKS" "$EXPECTED_NETWORK" "$NETWORK" "$CONTAINER" <<'PY'
 import json, sys
-networks, expected, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+networks, expected, proxy, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 if expected not in networks:
-    raise SystemExit(f"FAIL: {name} is not connected to Docker network {expected}")
+    raise SystemExit(f"FAIL: {name} is not connected to expected network {expected}")
+if name != sys.argv[4]:
+    raise SystemExit("FAIL: invalid container name")
+if name == "postgres" and proxy in networks:
+    raise SystemExit("FAIL: PostgreSQL must not be connected to the Edge/Console proxy network")
 print(f"PASS: {name} is connected to {expected}")
 PY
 done
