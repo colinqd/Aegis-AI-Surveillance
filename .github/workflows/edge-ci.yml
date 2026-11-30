@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - "backend/edge/**"
+      - "deploy/nas/staging-preflight.sh"
+      - "deploy/nas/docker-compose.edge.yml"
+      - "backend/edge/Dockerfile"
+      - "backend/edge/.dockerignore"
       - "deploy/nas/db-migrations.sh"
       - "deploy/nas/backup-restore-drill.py"
       - ".github/workflows/edge-ci.yml"
@@ -78,4 +82,6 @@ jobs:
           bash -n ../../deploy/nas/staging-preflight.sh
           bash -n ../../deploy/nas/tls-check.sh
           bash -n ../../deploy/nas/acceptance.sh
+      - name: Build non-root Edge API image
+        run: docker build -t aegis-edge-api:ci .
       - run: python -m pytest -q
