@@ -183,3 +183,12 @@ The console is a functional API-backed first release, not a production SSO porta
 - The first revision of the audit gate had a shell-to-Node variable-scope bug; it was corrected before the successful run. The final audit gate requires vulnerability metadata and fails on any High/Critical finding or an npm audit error.
 - Latest code/documentation changes after that successful audit have triggered fresh final-head CI. Those results must be checked before claiming the latest branch head is fully green.
 - Live NAS deployment, public DNS/ACME issuance, trusted internal CA validation, live role acceptance, database migration/restore drill, and hardware operation remain outstanding.
+
+
+### INIT-024 final-head CI validation — commit `f587781946abd9786fcadcf2894edcb7484086aa` — 2026-11-30
+- **All five latest-head workflows passed:** Web Admin CI `46326472656`, Web Admin Dependency Audit `46326472664`, Edge API CI `46326472796`, Android CI `46326472641`, and Hosted Runner Diagnostics `46326472764`.
+- Web Admin CI passed with committed-lockfile `npm ci`, High/Critical audit gate, NAS Bash syntax checks, Docker Compose configuration validation, Vitest tests, TypeScript/Vite build, Playwright E2E, Docker image build and Caddy validation for both public ACME and `tls internal` configuration.
+- Dependency Audit passed `npm ci` and `npm audit --audit-level=high`; artifact `15336396010` contains the committed lockfile and report. Reported counts are 0 info, 0 low, 0 moderate, 0 high, 0 critical.
+- Edge API CI passed dependency installation, compileall and pytest. Android CI passed Debug APK assembly. Hosted Runner Diagnostics passed on an assigned Ubuntu 22.04 runner; npm registry DNS, HTTPS and npm ping succeeded.
+- These results validate CI and build artifacts only. They do not constitute a live NAS deployment, public DNS/ACME issuance, trusted internal CA client verification, live API role acceptance, PostgreSQL restore drill, 24/7 Android soak test, AI detection accuracy evaluation or physical PTZ/servo validation.
+- PR #1 remains Open/Draft and unmerged. Do not promote to production until the site-specific deployment acceptance and operational restore/security checks are completed.
