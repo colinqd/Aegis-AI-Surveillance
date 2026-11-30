@@ -4,20 +4,39 @@ on:
   push:
     paths:
       - "backend/edge/**"
+      - "deploy/nas/db-migrations.sh"
+      - "deploy/nas/backup-restore-drill.py"
       - ".github/workflows/edge-ci.yml"
   pull_request:
     paths:
       - "backend/edge/**"
+      - "deploy/nas/db-migrations.sh"
+      - "deploy/nas/backup-restore-drill.py"
       - ".github/workflows/edge-ci.yml"
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: aegis_edge
+          POSTGRES_USER: aegis
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis -d aegis_edge"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend/edge
     env:
       AEGIS_TOKEN_PEPPER: ci-only-pepper-value-with-more-than-32-characters
+      AEGIS_DATABASE_URL: postgresql+psycopg://aegis:ci-only-password@localhost:5432/aegis_edge
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,5 +45,16 @@ jobs:
           cache: pip
           cache-dependency-path: backend/edge/pyproject.toml
       - run: python -m pip install -e ".[dev]"
-      - run: python -m compileall -q aegis_edge migrations tests
+      - name: Apply all migrations to PostgreSQL 16
+        run: python -m alembic -c alembic.ini upgrade head
+      - name: Verify database is at all repository heads
+        run: python scripts/check_migrations.py
+      - name: Compile and syntax-check deployment safety tools
+        run: |
+          python -m compileall -q aegis_edge migrations tests scripts
+          python -m py_compile ../../deploy/nas/backup-restore-drill.py
+          bash -n ../../deploy/nas/db-migrations.sh
+          bash -n ../../deploy/nas/staging-preflight.sh
+          bash -n ../../deploy/nas/tls-check.sh
+          bash -n ../../deploy/nas/acceptance.sh
       - run: python -m pytest -q
