@@ -115,6 +115,7 @@ def write_dump(dump_path: Path, source: dict[str, str], container: str | None) -
         with dump_path.open("xb") as output_file:
             result = subprocess.run(
                 command, stdout=output_file, stderr=subprocess.PIPE, check=False,
+                env=docker_environment(),
             )
         if result.returncode:
             dump_path.unlink(missing_ok=True)
@@ -131,6 +132,7 @@ def stage_dump_in_container(dump_path: Path, container: str) -> str:
         result = subprocess.run(
             ["docker", "exec", "-i", container, "sh", "-c", 'umask 077; cat > "$1"', "sh", remote_path],
             stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            env=docker_environment(),
         )
     if result.returncode:
         fail(f"Could not stage backup archive inside PostgreSQL container: {result.stderr.decode(errors='replace').strip()}")
