@@ -98,6 +98,9 @@ if not matches[0].get("RW", False):
     raise SystemExit("FAIL: recording mount is not read-write")
 print(f"PASS: recording volume is mounted at {destination}")
 PY
+WRITE_PROBE="/var/lib/aegis/.aegis-write-probe-$"
+docker exec --user 10001:10001 "$AEGIS_EDGE_CONTAINER" sh -c 'umask 077; printf probe > "$1"; rm -f "$1"' sh "$WRITE_PROBE"
+echo "PASS: Edge API UID 10001 can create and remove a file on the recordings volume"
 df -h "$HOST_PATH"
 docker compose --env-file .env config --quiet
 
