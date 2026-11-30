@@ -26,6 +26,8 @@ def pg_environment(raw_url: str) -> dict[str, str]:
     if not parsed.hostname or not parsed.path.strip("/"):
         fail("Database URL must include host and database name.")
     env = os.environ.copy()
+    env.pop("AEGIS_DATABASE_URL", None)
+    env.pop("AEGIS_RESTORE_DATABASE_URL", None)
     env.update({
         "PGHOST": parsed.hostname,
         "PGPORT": str(parsed.port or 5432),
@@ -55,6 +57,7 @@ def scalar(sql: str, env: dict[str, str]) -> str:
     return run(["psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql], env, capture=True)
 
 def main() -> int:
+    os.umask(0o077)
     source_url = os.environ.get("AEGIS_DATABASE_URL", "")
     target_url = os.environ.get("AEGIS_RESTORE_DATABASE_URL", "")
     if not source_url or not target_url:
