@@ -14,6 +14,10 @@ on:
   pull_request:
     paths:
       - "backend/edge/**"
+      - "deploy/nas/staging-preflight.sh"
+      - "deploy/nas/docker-compose.edge.yml"
+      - "backend/edge/Dockerfile"
+      - "backend/edge/.dockerignore"
       - "deploy/nas/db-migrations.sh"
       - "deploy/nas/backup-restore-drill.py"
       - ".github/workflows/edge-ci.yml"
