@@ -68,10 +68,16 @@ docker compose --env-file .env -f docker-compose.edge.yml config --quiet
 docker compose --env-file .env -f docker-compose.yml config --quiet
 
 NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
+DB_NETWORK="${AEGIS_DB_DOCKER_NETWORK:-aegis-db}"
 if docker network inspect "$NETWORK" >/dev/null 2>&1; then
-  echo "PASS: shared private Docker network '$NETWORK' already exists."
+  echo "PASS: Edge/Console proxy network '$NETWORK' already exists."
 else
-  echo "NOTE: private network '$NETWORK' will be created by docker-compose.edge.yml."
+  echo "NOTE: Edge/Console proxy network '$NETWORK' will be created by docker-compose.edge.yml."
+fi
+if docker network inspect "$DB_NETWORK" >/dev/null 2>&1; then
+  echo "NOTE: isolated database network '$DB_NETWORK' already exists; verify it belongs only to this staging stack."
+else
+  echo "NOTE: isolated internal database network '$DB_NETWORK' will be created by docker-compose.edge.yml."
 fi
 
 echo "PASS: Docker, Compose, required staging secrets, recording path and both Compose models are valid."
