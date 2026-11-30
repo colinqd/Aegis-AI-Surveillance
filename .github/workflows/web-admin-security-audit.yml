@@ -6,7 +6,7 @@ on:
     branches: ["main"]
     paths: ["web-admin/package.json", "web-admin/package-lock.json", "web-admin/.npmrc", "web-admin/scripts/**", ".github/workflows/web-admin-security-audit.yml"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -15,17 +15,14 @@ jobs:
         working-directory: web-admin
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Generate lockfile, verify clean install, and audit dependencies
+      - name: Install the committed dependency graph
+        run: npm ci
+      - name: Generate and enforce dependency audit report
         shell: bash
         run: |
-          npm install --package-lock-only --ignore-scripts
-          npm ci
           set +e
           npm audit --audit-level=high --json > npm-audit.json
           audit_exit=$?
@@ -51,24 +48,11 @@ jobs:
           }
           NODE
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: web-admin-dependency-inventory
           path: |
             web-admin/package-lock.json
             web-admin/npm-audit.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
-      - name: Commit generated lockfile to same-repository pull request
-        if: success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          if git diff --cached --quiet; then
-            echo "package-lock.json already matches the checked-out branch."
-          else
-            git commit -m "chore(web-admin): commit npm lockfile"
-            git push origin "HEAD:${HEAD_REF}"
-          fi
