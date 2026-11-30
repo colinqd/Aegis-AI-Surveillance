@@ -31,8 +31,8 @@ def pg_environment(raw_url: str) -> dict[str, str]:
         fail("Database URL must include host and database name.")
     env = os.environ.copy()
     # Do not propagate connection URLs to child processes.
-    env.pop("AEGIS_DATABASE_URL", None)
-    env.pop("AEGIS_RESTORE_DATABASE_URL", None)
+    for key in ("AEGIS_DATABASE_URL", "AEGIS_RESTORE_DATABASE_URL", "AEGIS_POSTGRES_PASSWORD", "AEGIS_TOKEN_PEPPER"):
+        env.pop(key, None)
     env.update({
         "PGHOST": parsed.hostname,
         "PGPORT": str(parsed.port or 5432),
@@ -60,12 +60,20 @@ def run_host(command: list[str], env: dict[str, str], *, capture: bool = False) 
     return result.stdout.strip() if capture else ""
 
 
+def docker_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in ("AEGIS_DATABASE_URL", "AEGIS_RESTORE_DATABASE_URL", "AEGIS_POSTGRES_PASSWORD", "AEGIS_TOKEN_PEPPER", "PGPASSWORD"):
+        env.pop(key, None)
+    return env
+
+
 def check_docker_container(container: str) -> None:
     if not shutil.which("docker"):
         fail("Docker CLI is required when AEGIS_POSTGRES_CONTAINER is set.")
     inspect = subprocess.run(
         ["docker", "inspect", "-f", "{{.State.Running}}", container],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        env=docker_environment(),
     )
     if inspect.returncode or inspect.stdout.strip() != "true":
         fail(f"PostgreSQL container is not running: {container}")
@@ -80,6 +88,7 @@ def scalar(sql: str, env: dict[str, str], container: str | None) -> str:
         ]
         result = subprocess.run(
             command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            env=docker_environment(),
         )
         if result.returncode:
             fail(f"psql in PostgreSQL container failed: {result.stderr.strip()}")
@@ -133,6 +142,7 @@ def inspect_dump(dump_path: Path, source: dict[str, str], container: str | None,
         result = subprocess.run(
             ["docker", "exec", container, "pg_restore", "--list", remote_path],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            env=docker_environment(),
         )
         if result.returncode:
             fail(f"pg_restore --list in PostgreSQL container failed: {result.stderr.strip()}")
@@ -149,6 +159,7 @@ def restore_dump(dump_path: Path, target: dict[str, str], container: str | None,
                 "--dbname", target["PGDATABASE"], remote_path,
             ],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            env=docker_environment(),
         )
         if result.returncode:
             fail(f"pg_restore in PostgreSQL container failed: {result.stderr.strip()}")
@@ -244,6 +255,7 @@ def main() -> int:
             subprocess.run(
                 ["docker", "exec", container, "rm", "-f", "--", remote_dump_path],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                env=docker_environment(),
             )
 
     target_revision = scalar(revision_query, target, container)
