@@ -9,6 +9,11 @@ set -euo pipefail
 
 umask 077
 BASE_URL="https://${AEGIS_HOSTNAME}"
+CURL_TLS_ARGS=()
+if [[ -n "${AEGIS_TLS_CA_FILE:-}" ]]; then
+  [[ -r "$AEGIS_TLS_CA_FILE" ]] || { echo "AEGIS_TLS_CA_FILE is not readable." >&2; exit 2; }
+  CURL_TLS_ARGS=(--cacert "$AEGIS_TLS_CA_FILE")
+fi
 AUTH_FILE="$(mktemp)"
 HEADERS_FILE="$(mktemp)"
 BODY_FILE="$(mktemp)"
@@ -26,7 +31,7 @@ pass() { echo "PASS: $*"; }
 request_code() {
   local url="$1"
   shift
-  curl --silent --show-error --max-time 15 "$@" \
+  curl --silent --show-error --max-time 15 "${CURL_TLS_ARGS[@]}" "$@" \
     --dump-header "$HEADERS_FILE" --output "$BODY_FILE" \
     --write-out '%{http_code}' "$url"
 }
@@ -89,11 +94,11 @@ pass "Recording, event and capacity endpoints expose no raw path or biometric fi
 
 # Verify the role-specific deny boundary without changing any stored record.
 if [[ "$AEGIS_EXPECTED_ROLE" == "viewer" ]]; then
-  code="$(curl --silent --show-error --max-time 15 --config "$AUTH_FILE" \
+  code="$(curl --silent --show-error --max-time 15 "${CURL_TLS_ARGS[@]}" --config "$AUTH_FILE" \
     -H 'Content-Type: application/json' \
     -o "$BODY_FILE" -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/admin/sites/$AEGIS_SITE_ID/legal-holds" \
-    --data '{"segment_id":"00000000-0000-4000-8000-000000000001","reason":"INIT-024 permission probe"}')"
+    --data '{"segment_id":"00000000-0000-4000-8000-000000000001","reason":"INIT-025 permission probe"}')"
   expect_code 403 "$code" "Viewer Legal Hold placement denial"
 elif [[ "$AEGIS_EXPECTED_ROLE" == "operator" ]]; then
   HOLD_ID="$(python -c 'import uuid; print(uuid.uuid4())')"
@@ -101,7 +106,7 @@ elif [[ "$AEGIS_EXPECTED_ROLE" == "operator" ]]; then
     -H 'Content-Type: application/json' \
     -o "$BODY_FILE" -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/admin/sites/$AEGIS_SITE_ID/legal-holds/$HOLD_ID/release" \
-    --data '{"reason":"INIT-024 permission probe"}')"
+    --data '{"reason":"INIT-025 permission probe"}')"
   expect_code 403 "$code" "Operator Legal Hold release denial"
 elif [[ "$AEGIS_EXPECTED_ROLE" == "site_admin" ]]; then
   code="$(request_code "$BASE_URL/api/v1/admin/sites/$AEGIS_SITE_ID/audit?limit=1" --config "$AUTH_FILE")"
