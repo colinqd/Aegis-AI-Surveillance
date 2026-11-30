@@ -4,7 +4,7 @@ on:
     paths: ["web-admin/**", "deploy/nas/**", ".github/workflows/web-admin-ci.yml"]
   push:
     branches: ["main"]
-    paths: ["web-admin/**", ".github/workflows/web-admin-ci.yml"]
+    paths: ["web-admin/**", "deploy/nas/**", ".github/workflows/web-admin-ci.yml"]
 permissions:
   contents: read
 jobs:
