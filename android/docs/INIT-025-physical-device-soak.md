@@ -66,3 +66,15 @@ A single missing segment, digest mismatch, unauthorized upload, TLS verification
 | Data integrity sample result | |
 | Outcome / evidence location | |
 | Operator sign-off | |
+
+
+## Obtain the exact CI APK for the field run
+
+The Android CI workflow uploads a seven-day artifact named `aegis-android-debug-apk` containing `app-debug.apk` and `app-debug.apk.sha256`.
+
+1. Open the PR's latest successful **Android CI** run and download the artifact.
+2. In the extracted directory run `sha256sum -c app-debug.apk.sha256`; do not install if the checksum fails.
+3. Record the workflow Run ID, commit SHA, APK SHA-256, Android version and device model in the test record.
+4. Install on the dedicated staging device with `adb install -r app-debug.apk` and confirm the package/build identity before starting the smoke test.
+
+The APK is a debug build for staging validation only. It is not a signed production release and does not establish that the 24-hour recording-to-NAS pipeline is implemented.
