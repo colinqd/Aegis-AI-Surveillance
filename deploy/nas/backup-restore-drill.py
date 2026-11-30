@@ -103,9 +103,10 @@ def write_dump(dump_path: Path, source: dict[str, str], container: str | None) -
             "--file", str(dump_path),
         ]
     if container:
-        result = subprocess.run(
-            command, stdout=dump_path.open("xb"), stderr=subprocess.PIPE, check=False,
-        )
+        with dump_path.open("xb") as output_file:
+            result = subprocess.run(
+                command, stdout=output_file, stderr=subprocess.PIPE, check=False,
+            )
         if result.returncode:
             dump_path.unlink(missing_ok=True)
             fail(f"pg_dump in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
@@ -200,6 +201,12 @@ def main() -> int:
         "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
         source, container,
     )
+    relation_query = (
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
+        "AND c.relkind IN ('r','p','v','m','S','f')"
+    )
+    source_relation_count = int(scalar(relation_query, source, container) or "0")
     backup_dir = Path(os.environ.get("AEGIS_BACKUP_DIR", "./aegis-backup-evidence")).expanduser().resolve()
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(backup_dir, 0o700)
@@ -220,15 +227,13 @@ def main() -> int:
         "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
         target, container,
     )
-    target_table_count = int(scalar(
-        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-        "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
-        "AND c.relkind IN ('r','p','v','m','S','f')", target, container
-    ) or "0")
+    target_table_count = int(scalar(relation_query, target, container) or "0")
     if source_revision != target_revision:
         fail(f"Restored Alembic revision mismatch: source={source_revision}, target={target_revision}")
     if target_table_count == 0:
         fail("Restored database contains no user relations.")
+    if source_relation_count != target_table_count:
+        fail(f"Restored relation count mismatch: source={source_relation_count}, target={target_table_count}")
 
     digest = sha256_file(dump_path)
     print("PASS: PostgreSQL backup and isolated staging restore completed.")
