@@ -8,8 +8,7 @@ PYTHON="${AEGIS_PYTHON:-python3}"
 MODE="${1:-check}"
 EDGE_CONTAINER="${AEGIS_EDGE_CONTAINER:-}"
 
-# Load the private deployment file when present. Existing exported operator
-# variables take precedence over values in .env.
+# Load the private deployment configuration when present. Keep .env mode 0600.
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
   set -a
   # shellcheck disable=SC1091
