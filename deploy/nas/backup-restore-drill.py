@@ -59,6 +59,8 @@ def main() -> int:
     target_url = os.environ.get("AEGIS_RESTORE_DATABASE_URL", "")
     if not source_url or not target_url:
         fail("Set AEGIS_DATABASE_URL and AEGIS_RESTORE_DATABASE_URL in the trusted operator environment.")
+    if os.environ.get("AEGIS_DEPLOYMENT_ENV") != "staging" or os.environ.get("AEGIS_SOURCE_DATABASE_CLASS") != "staging":
+        fail("Backup source must be explicitly classified as staging; set AEGIS_DEPLOYMENT_ENV=staging and AEGIS_SOURCE_DATABASE_CLASS=staging.")
     if os.environ.get("AEGIS_RESTORE_TARGET_CLASS") != "isolated-staging":
         fail("Set AEGIS_RESTORE_TARGET_CLASS=isolated-staging only for a disposable isolated staging database.")
     if os.environ.get("AEGIS_RESTORE_CONFIRM") != CONFIRM:
@@ -90,7 +92,7 @@ def main() -> int:
     backup_dir = Path(os.environ.get("AEGIS_BACKUP_DIR", "./aegis-backup-evidence")).expanduser().resolve()
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(backup_dir, 0o700)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     dump_path = backup_dir / f"aegis-staging-{timestamp}.dump"
 
     print("Starting PostgreSQL custom-format backup...")
