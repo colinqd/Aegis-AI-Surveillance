@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+[[ -f .env ]] || { echo "Missing deploy/nas/.env; copy .env.example and set staging values." >&2; exit 2; }
+set -a
+# shellcheck disable=SC1091
+source .env
+set +a
+
+: "${AEGIS_HOSTNAME:?AEGIS_HOSTNAME is required}"
+: "${ACME_EMAIL:?ACME_EMAIL is required}"
+: "${AEGIS_EDGE_UPSTREAM:?AEGIS_EDGE_UPSTREAM is required}"
+: "${AEGIS_EDGE_CONTAINER:?Set the running Edge API container name}"
+: "${AEGIS_POSTGRES_CONTAINER:?Set the running PostgreSQL container name}"
+: "${AEGIS_RECORDINGS_HOST_PATH:?Set the host path mounted for recordings}"
+: "${AEGIS_RECORDINGS_CONTAINER_PATH:=/var/lib/aegis}"
+
+command -v docker >/dev/null 2>&1 || { echo "Docker CLI is required." >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required." >&2; exit 2; }
+docker info >/dev/null
+docker compose version >/dev/null
+NETWORK="${AEGIS_DOCKER_NETWORK:-aegis-net}"
+docker network inspect "$NETWORK" >/dev/null
+
+for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
+  RUNNING="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)"
+  [[ "$RUNNING" == "true" ]] || { echo "FAIL: container is not running: $CONTAINER" >&2; exit 1; }
+  NETWORKS="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$CONTAINER")"
+  python3 - "$NETWORKS" "$NETWORK" "$CONTAINER" <<'PY'
+import json, sys
+networks, expected, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+if expected not in networks:
+    raise SystemExit(f"FAIL: {name} is not connected to Docker network {expected}")
+print(f"PASS: {name} is connected to {expected}")
+PY
+done
+
+# Edge API and PostgreSQL must not publish host ports; only Caddy publishes 80/443.
+for CONTAINER in "$AEGIS_EDGE_CONTAINER" "$AEGIS_POSTGRES_CONTAINER"; do
+  PORTS="$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$CONTAINER")"
+  python3 - "$PORTS" "$CONTAINER" <<'PY'
+import json, sys
+ports, name = json.loads(sys.argv[1] or "{}"), sys.argv[2]
+published = {port: mappings for port, mappings in ports.items() if mappings}
+if published:
+    raise SystemExit(f"FAIL: {name} publishes host ports: {published}")
+print(f"PASS: {name} has no published host ports")
+PY
+done
+
+docker exec "$AEGIS_POSTGRES_CONTAINER" sh -lc 'pg_isready' >/dev/null
+echo "PASS: PostgreSQL accepts readiness checks"
+docker exec "$AEGIS_EDGE_CONTAINER" python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=5); assert r.status == 200'
+echo "PASS: Edge API local health endpoint"
+
+HOST_PATH="$(realpath -e "$AEGIS_RECORDINGS_HOST_PATH")"
+[[ -d "$HOST_PATH" ]] || { echo "FAIL: recording host path is not a directory." >&2; exit 1; }
+MOUNTS="$(docker inspect -f '{{json .Mounts}}' "$AEGIS_EDGE_CONTAINER")"
+python3 - "$MOUNTS" "$HOST_PATH" "$AEGIS_RECORDINGS_CONTAINER_PATH" <<'PY'
+import json, os, sys
+mounts, source, destination = json.loads(sys.argv[1]), os.path.realpath(sys.argv[2]), sys.argv[3]
+matches = [m for m in mounts if m.get("Destination") == destination]
+if not matches:
+    raise SystemExit(f"FAIL: Edge container has no mount at {destination}")
+if os.path.realpath(matches[0].get("Source", "")) != source:
+    raise SystemExit("FAIL: recording mount source does not match AEGIS_RECORDINGS_HOST_PATH")
+if not matches[0].get("RW", False):
+    raise SystemExit("FAIL: recording mount is not read-write")
+print(f"PASS: recording volume is mounted at {destination}")
+PY
+df -h "$HOST_PATH"
+docker compose --env-file .env config --quiet
+
+echo
+echo "PASS: staging host preflight completed."
+echo "Next: run db-migrations.sh check, tls-check.sh, and acceptance.sh once per role."
