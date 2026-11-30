@@ -45,6 +45,6 @@ class MainActivity : ComponentActivity() {
     private fun startMonitoringService() {
         val intent = Intent(this, CameraMonitorService::class.java)
         ContextCompat.startForegroundService(this, intent)
-        statusView?.text = "Aegis monitoring service started. Camera pipeline integration is pending."
+        statusView?.text = "Monitoring service requested. Verify the ongoing notification and camera recording on this device."
     }
 }
