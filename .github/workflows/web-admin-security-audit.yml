@@ -31,10 +31,11 @@ jobs:
           audit_exit=$?
           set -e
           node scripts/print-audit-summary.cjs npm-audit.json
-          node - <<'NODE'
+          AUDIT_EXIT="$audit_exit" node - <<'NODE'
           const fs = require("node:fs");
           const report = JSON.parse(fs.readFileSync("npm-audit.json", "utf8"));
           const counts = report.metadata?.vulnerabilities;
+          const auditExit = Number(process.env.AUDIT_EXIT);
           if (!counts) {
             console.error("npm audit did not return vulnerability metadata; refusing to treat this as a clean audit.");
             process.exit(2);
@@ -44,9 +45,9 @@ jobs:
             console.error("High/Critical dependency advisories must be remediated.");
             process.exit(1);
           }
-          if (audit_exit !== 0) {
+          if (auditExit !== 0) {
             console.error("npm audit returned a non-zero exit despite no High/Critical counts; inspect the report.");
-            process.exit(audit_exit);
+            process.exit(auditExit);
           }
           NODE
       - uses: actions/upload-artifact@v4
