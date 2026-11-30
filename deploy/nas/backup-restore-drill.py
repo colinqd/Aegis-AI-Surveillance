@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Create a PostgreSQL custom-format backup and restore it to an empty staging DB.
+"""Back up a staging PostgreSQL database and restore to a separate empty DB.
 
-The restore target must be a separate database whose name ends with
-_restore_drill. This command never drops or cleans the target database.
+The restore target must end in _restore_drill. This tool never drops or cleans
+the restore database. For a private NAS database, set AEGIS_POSTGRES_CONTAINER
+so PostgreSQL client commands execute over the container's local socket.
 """
 from __future__ import annotations
+
 import hashlib
 import os
 import shutil
@@ -16,8 +18,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 CONFIRM = "RESTORE_TO_EMPTY_STAGING_DATABASE"
 
+
 def fail(message: str) -> "NoReturn":
     raise SystemExit(f"FAIL: {message}")
+
 
 def pg_environment(raw_url: str) -> dict[str, str]:
     parsed = urlsplit(raw_url)
@@ -26,6 +30,7 @@ def pg_environment(raw_url: str) -> dict[str, str]:
     if not parsed.hostname or not parsed.path.strip("/"):
         fail("Database URL must include host and database name.")
     env = os.environ.copy()
+    # Do not propagate connection URLs to child processes.
     env.pop("AEGIS_DATABASE_URL", None)
     env.pop("AEGIS_RESTORE_DATABASE_URL", None)
     env.update({
@@ -42,7 +47,8 @@ def pg_environment(raw_url: str) -> dict[str, str]:
         env["PGSSLROOTCERT"] = query["sslrootcert"][0]
     return env
 
-def run(command: list[str], env: dict[str, str], *, capture: bool = False) -> str:
+
+def run_host(command: list[str], env: dict[str, str], *, capture: bool = False) -> str:
     result = subprocess.run(
         command, env=env, text=True, check=False,
         stdout=subprocess.PIPE if capture else None,
@@ -53,8 +59,102 @@ def run(command: list[str], env: dict[str, str], *, capture: bool = False) -> st
         fail(f"{Path(command[0]).name} failed with exit code {result.returncode}. {detail}")
     return result.stdout.strip() if capture else ""
 
-def scalar(sql: str, env: dict[str, str]) -> str:
-    return run(["psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql], env, capture=True)
+
+def check_docker_container(container: str) -> None:
+    if not shutil.which("docker"):
+        fail("Docker CLI is required when AEGIS_POSTGRES_CONTAINER is set.")
+    inspect = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.Running}}", container],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    if inspect.returncode or inspect.stdout.strip() != "true":
+        fail(f"PostgreSQL container is not running: {container}")
+
+
+def scalar(sql: str, env: dict[str, str], container: str | None) -> str:
+    if container:
+        command = [
+            "docker", "exec", container, "psql", "-X", "-A", "-t",
+            "-v", "ON_ERROR_STOP=1", "-U", env["PGUSER"],
+            "-d", env["PGDATABASE"], "-c", sql,
+        ]
+        result = subprocess.run(
+            command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        if result.returncode:
+            fail(f"psql in PostgreSQL container failed: {result.stderr.strip()}")
+        return result.stdout.strip()
+    return run_host(
+        ["psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        env, capture=True,
+    )
+
+
+def write_dump(dump_path: Path, source: dict[str, str], container: str | None) -> None:
+    if container:
+        command = [
+            "docker", "exec", container, "pg_dump", "--format=custom",
+            "--no-owner", "--no-acl", "--username", source["PGUSER"],
+            "--dbname", source["PGDATABASE"],
+        ]
+    else:
+        command = [
+            "pg_dump", "--format=custom", "--no-owner", "--no-acl",
+            "--file", str(dump_path),
+        ]
+    if container:
+        result = subprocess.run(
+            command, stdout=dump_path.open("xb"), stderr=subprocess.PIPE, check=False,
+        )
+        if result.returncode:
+            dump_path.unlink(missing_ok=True)
+            fail(f"pg_dump in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
+    else:
+        run_host(command, source)
+
+
+def inspect_dump(dump_path: Path, source: dict[str, str], container: str | None) -> None:
+    if container:
+        with dump_path.open("rb") as input_file:
+            result = subprocess.run(
+                ["docker", "exec", "-i", container, "pg_restore", "--list", "-"],
+                stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            )
+        if result.returncode:
+            fail(f"pg_restore --list in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
+    else:
+        run_host(["pg_restore", "--list", str(dump_path)], source, capture=True)
+
+
+def restore_dump(dump_path: Path, target: dict[str, str], container: str | None) -> None:
+    if container:
+        command = [
+            "docker", "exec", "-i", container, "pg_restore", "--exit-on-error",
+            "--no-owner", "--no-acl", "--username", target["PGUSER"],
+            "--dbname", target["PGDATABASE"], "-",
+        ]
+        with dump_path.open("rb") as input_file:
+            result = subprocess.run(
+                command, stdin=input_file, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, check=False,
+            )
+        if result.returncode:
+            fail(f"pg_restore in PostgreSQL container failed: {result.stderr.decode(errors='replace').strip()}")
+    else:
+        run_host([
+            "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
+            "--dbname", target["PGDATABASE"], "--host", target["PGHOST"],
+            "--port", target["PGPORT"], "--username", target["PGUSER"], str(dump_path),
+        ], target)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 def main() -> int:
     os.umask(0o077)
@@ -62,8 +162,6 @@ def main() -> int:
     target_url = os.environ.get("AEGIS_RESTORE_DATABASE_URL", "")
     if not source_url or not target_url:
         fail("Set AEGIS_DATABASE_URL and AEGIS_RESTORE_DATABASE_URL in the trusted operator environment.")
-    if os.environ.get("AEGIS_DEPLOYMENT_ENV") != "staging" or os.environ.get("AEGIS_SOURCE_DATABASE_CLASS") != "staging":
-        fail("Backup source must be explicitly classified as staging; set AEGIS_DEPLOYMENT_ENV=staging and AEGIS_SOURCE_DATABASE_CLASS=staging.")
     if os.environ.get("AEGIS_DEPLOYMENT_ENV") != "staging" or os.environ.get("AEGIS_SOURCE_DATABASE_CLASS") != "staging":
         fail("Backup source must be explicitly classified as staging; set AEGIS_DEPLOYMENT_ENV=staging and AEGIS_SOURCE_DATABASE_CLASS=staging.")
     if os.environ.get("AEGIS_RESTORE_TARGET_CLASS") != "isolated-staging":
@@ -77,22 +175,30 @@ def main() -> int:
         fail("Restore database is identical to the source database.")
     if not target["PGDATABASE"].endswith("_restore_drill"):
         fail("Restore database name must end with _restore_drill.")
-    for binary in ("pg_dump", "pg_restore", "psql"):
-        if not shutil.which(binary):
-            fail(f"Required PostgreSQL client command is missing: {binary}")
 
-    # The target must be empty. Never use --clean or --create.
+    container = os.environ.get("AEGIS_POSTGRES_CONTAINER", "").strip() or None
+    if container:
+        check_docker_container(container)
+        if (source["PGHOST"], source["PGPORT"]) != (target["PGHOST"], target["PGPORT"]):
+            fail("Container-mode restore requires source and target databases on the same PostgreSQL server.")
+    else:
+        for binary in ("pg_dump", "pg_restore", "psql"):
+            if not shutil.which(binary):
+                fail(f"Required PostgreSQL client command is missing: {binary}")
+
+    # The restore target must already exist and contain no user relations.
+    # This command never creates, drops, or cleans the target database.
     table_count = int(scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
         "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
-        "AND c.relkind IN ('r','p','v','m','S','f')", target
+        "AND c.relkind IN ('r','p','v','m','S','f')", target, container
     ) or "0")
     if table_count:
         fail(f"Restore target is not empty ({table_count} relations found); refusing to modify it.")
 
     source_revision = scalar(
         "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
-        source,
+        source, container,
     )
     backup_dir = Path(os.environ.get("AEGIS_BACKUP_DIR", "./aegis-backup-evidence")).expanduser().resolve()
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -101,34 +207,30 @@ def main() -> int:
     dump_path = backup_dir / f"aegis-staging-{timestamp}.dump"
 
     print("Starting PostgreSQL custom-format backup...")
-    run(["pg_dump", "--format=custom", "--no-owner", "--no-acl", "--file", str(dump_path)], source)
+    write_dump(dump_path, source, container)
     os.chmod(dump_path, 0o600)
     if dump_path.stat().st_size == 0:
         fail("Backup file is empty.")
-    run(["pg_restore", "--list", str(dump_path)], source, capture=True)
+    inspect_dump(dump_path, source, container)
 
     print("Restoring into the explicitly named empty staging database...")
-    run([
-        "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
-        "--dbname", target["PGDATABASE"], "--host", target["PGHOST"],
-        "--port", target["PGPORT"], "--username", target["PGUSER"], str(dump_path),
-    ], target)
+    restore_dump(dump_path, target, container)
 
     target_revision = scalar(
         "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
-        target,
+        target, container,
     )
     target_table_count = int(scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
         "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
-        "AND c.relkind IN ('r','p','v','m','S','f')", target
+        "AND c.relkind IN ('r','p','v','m','S','f')", target, container
     ) or "0")
     if source_revision != target_revision:
         fail(f"Restored Alembic revision mismatch: source={source_revision}, target={target_revision}")
     if target_table_count == 0:
         fail("Restored database contains no user relations.")
 
-    digest = hashlib.sha256(dump_path.read_bytes()).hexdigest()
+    digest = sha256_file(dump_path)
     print("PASS: PostgreSQL backup and isolated staging restore completed.")
     print(f"Backup file: {dump_path}")
     print(f"Backup bytes: {dump_path.stat().st_size}")
@@ -137,6 +239,7 @@ def main() -> int:
     print(f"Restored user relations: {target_table_count}")
     print("The dump contains site data; keep it encrypted and access-controlled. This drill does not back up recording media.")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
