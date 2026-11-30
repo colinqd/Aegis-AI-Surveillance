@@ -102,7 +102,7 @@ if [[ "$AEGIS_EXPECTED_ROLE" == "viewer" ]]; then
   expect_code 403 "$code" "Viewer Legal Hold placement denial"
 elif [[ "$AEGIS_EXPECTED_ROLE" == "operator" ]]; then
   HOLD_ID="$(python -c 'import uuid; print(uuid.uuid4())')"
-  code="$(curl --silent --show-error --max-time 15 --config "$AUTH_FILE" \
+  code="$(curl --silent --show-error --max-time 15 "${CURL_TLS_ARGS[@]}" --config "$AUTH_FILE" \
     -H 'Content-Type: application/json' \
     -o "$BODY_FILE" -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/admin/sites/$AEGIS_SITE_ID/legal-holds/$HOLD_ID/release" \
