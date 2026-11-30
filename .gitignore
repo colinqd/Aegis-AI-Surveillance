@@ -38,3 +38,9 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Private database backup / restore drill artifacts
+*.dump
+*.backup
+*.pgdump
+aegis-backup-evidence/
