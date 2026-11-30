@@ -22,7 +22,7 @@ jobs:
       - run: npm run audit
       - run: bash -n ../deploy/nas/preflight.sh && bash -n ../deploy/nas/staging-preflight.sh && bash -n ../deploy/nas/db-migrations.sh && bash -n ../deploy/nas/tls-check.sh && bash -n ../deploy/nas/acceptance.sh
       - run: python -m py_compile ../deploy/nas/backup-restore-drill.py
-      - run: cp ../deploy/nas/.env.example ../deploy/nas/.env && sed -i 's/console.example.net/console.example.test/' ../deploy/nas/.env && docker compose --env-file ../deploy/nas/.env -f ../deploy/nas/docker-compose.yml config --quiet
+      - run: cp ../deploy/nas/.env.example ../deploy/nas/.env && sed -i 's/console.example.net/console.example.test/' ../deploy/nas/.env && docker compose --env-file ../deploy/nas/.env -f ../deploy/nas/docker-compose.edge.yml config --quiet && docker compose --env-file ../deploy/nas/.env -f ../deploy/nas/docker-compose.yml config --quiet
       - run: npm run test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
