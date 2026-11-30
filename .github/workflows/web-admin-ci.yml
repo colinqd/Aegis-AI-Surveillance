@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install
+      - run: npm ci
       - run: npm run audit
       - run: bash -n ../deploy/nas/preflight.sh && bash -n ../deploy/nas/acceptance.sh
       - run: cp ../deploy/nas/.env.example ../deploy/nas/.env && sed -i 's/console.example.net/console.example.test/' ../deploy/nas/.env && docker compose --env-file ../deploy/nas/.env -f ../deploy/nas/docker-compose.yml config --quiet
