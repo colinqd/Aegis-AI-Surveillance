@@ -55,6 +55,7 @@ When the backup is verified and the operator has approved the staging migration:
 
     AEGIS_DEPLOYMENT_ENV=staging \
     AEGIS_CONFIRM_MIGRATION_UPGRADE=UPGRADE_STAGING_DATABASE \
+    AEGIS_BACKUP_VERIFIED=true \
       ./deploy/nas/db-migrations.sh upgrade
 
 The upgrade command refuses to run unless both explicit staging guards are set. It applies all repository heads and verifies the live DB head set matches the migration graph.
