@@ -15,6 +15,7 @@ Record, in the operator's private change ticket (not in Git):
 - Site UUID, test device ID and three staging site-user IDs/roles
 - TLS mode: public ACME or approved internal CA
 - Encrypted backup destination and retention owner
+- Docker named-volume source path for PostgreSQL, and evidence that Docker's data root / named volume resides on the intended persistent encrypted NAS filesystem
 - Rollback image digest and previous known-good config
 
 Do not place passwords, bearer tokens, private keys, DB URLs or local network diagrams in this repository.
