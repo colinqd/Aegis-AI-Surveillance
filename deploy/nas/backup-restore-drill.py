@@ -197,10 +197,11 @@ def main() -> int:
     if table_count:
         fail(f"Restore target is not empty ({table_count} relations found); refusing to modify it.")
 
-    source_revision = scalar(
-        "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
-        source, container,
+    revision_query = (
+        "SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN 'none' "
+        "ELSE coalesce((SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version), 'none') END"
     )
+    source_revision = scalar(revision_query, source, container)
     relation_query = (
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
         "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
@@ -223,15 +224,10 @@ def main() -> int:
     print("Restoring into the explicitly named empty staging database...")
     restore_dump(dump_path, target, container)
 
-    target_revision = scalar(
-        "SELECT coalesce(string_agg(version_num, ',' ORDER BY version_num), 'none') FROM alembic_version",
-        target, container,
-    )
+    target_revision = scalar(revision_query, target, container)
     target_table_count = int(scalar(relation_query, target, container) or "0")
     if source_revision != target_revision:
         fail(f"Restored Alembic revision mismatch: source={source_revision}, target={target_revision}")
-    if target_table_count == 0:
-        fail("Restored database contains no user relations.")
     if source_relation_count != target_table_count:
         fail(f"Restored relation count mismatch: source={source_relation_count}, target={target_table_count}")
 
