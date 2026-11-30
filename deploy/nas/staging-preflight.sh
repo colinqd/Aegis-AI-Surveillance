@@ -4,6 +4,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 [[ -f .env ]] || { echo "Missing deploy/nas/.env; copy .env.example and set staging values." >&2; exit 2; }
+chmod 600 .env
 set -a
 # shellcheck disable=SC1091
 source .env
