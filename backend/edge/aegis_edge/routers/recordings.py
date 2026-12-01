@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -44,8 +45,9 @@ async def upload_recording(
     device: Device = Depends(authenticate_device),
     db: Session = Depends(get_db),
 ):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,35}", site_id):
+        raise HTTPException(status_code=400, detail="invalid_site_id")
     try:
-        uuid.UUID(site_id)
         uuid.UUID(device_id)
         uuid.UUID(segment_id)
     except ValueError:
