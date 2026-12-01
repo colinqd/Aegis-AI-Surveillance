@@ -36,9 +36,9 @@ object NasSyncConfigStore {
             && parsedUrl.query == null && parsedUrl.fragment == null) {
             "NAS endpoint must be a clean HTTPS base URL"
         }
-        requireUuid(normalizedSiteId, "Site ID")
+        requireSiteId(normalizedSiteId)
         requireUuid(normalizedDeviceId, "Device ID")
-        val canonicalSiteId = UUID.fromString(normalizedSiteId).toString()
+        val canonicalSiteId = normalizedSiteId
         val canonicalDeviceId = UUID.fromString(normalizedDeviceId).toString()
         require(config.bearerToken.trim().length >= 24)
         val normalized = config.copy(
@@ -110,6 +110,12 @@ object NasSyncConfigStore {
                 .build()
         )
         return generator.generateKey()
+    }
+
+    private fun requireSiteId(value: String) {
+        require(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,35}").matches(value)) {
+            "Site ID 仅允许 1-36 位英文字母、数字、连字符或下划线。"
+        }
     }
 
     private fun requireUuid(value: String, label: String) {
