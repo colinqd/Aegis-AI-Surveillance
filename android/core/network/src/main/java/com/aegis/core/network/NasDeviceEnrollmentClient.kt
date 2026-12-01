@@ -48,11 +48,12 @@ object NasDeviceEnrollmentClient {
             "Edge 地址必须是有效的 HTTPS 基础地址，不能包含用户名、密码、查询参数或片段。"
         }
 
-        val siteId = siteIdInput.trim()
-        val parsedSiteId = runCatching { UUID.fromString(siteId) }.getOrNull()
-        require(parsedSiteId != null && parsedSiteId.toString().equals(siteId, ignoreCase = true)) {
+        val enteredSiteId = siteIdInput.trim()
+        val parsedSiteId = runCatching { UUID.fromString(enteredSiteId) }.getOrNull()
+        require(parsedSiteId != null && parsedSiteId.toString().equals(enteredSiteId, ignoreCase = true)) {
             "Site ID 必须是有效的 UUID。"
         }
+        val siteId = parsedSiteId.toString()
 
         val enrollmentCode = enrollmentCodeInput.trim()
         require(enrollmentCode.length >= 20) { "注册码长度不足，请检查 NAS 端生成的注册码。" }
