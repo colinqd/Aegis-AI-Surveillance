@@ -38,11 +38,13 @@ object NasSyncConfigStore {
         }
         requireUuid(normalizedSiteId, "Site ID")
         requireUuid(normalizedDeviceId, "Device ID")
+        val canonicalSiteId = UUID.fromString(normalizedSiteId).toString()
+        val canonicalDeviceId = UUID.fromString(normalizedDeviceId).toString()
         require(config.bearerToken.trim().length >= 24)
         val normalized = config.copy(
             baseUrl = normalizedBaseUrl,
-            siteId = normalizedSiteId,
-            deviceId = normalizedDeviceId,
+            siteId = canonicalSiteId,
+            deviceId = canonicalDeviceId,
             bearerToken = config.bearerToken.trim()
         )
         val plain = JSONObject()
