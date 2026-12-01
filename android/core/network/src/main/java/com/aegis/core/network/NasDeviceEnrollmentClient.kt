@@ -49,11 +49,11 @@ object NasDeviceEnrollmentClient {
         }
 
         val enteredSiteId = siteIdInput.trim()
-        val parsedSiteId = runCatching { UUID.fromString(enteredSiteId) }.getOrNull()
-        require(parsedSiteId != null && parsedSiteId.toString().equals(enteredSiteId, ignoreCase = true)) {
-            "Site ID 必须是有效的 UUID。"
+        val siteIdPattern = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,35}")
+        require(siteIdPattern.matches(enteredSiteId)) {
+            "Site ID 仅允许 1-36 位英文字母、数字、连字符或下划线。测试可使用 test-site-01。"
         }
-        val siteId = parsedSiteId.toString()
+        val siteId = enteredSiteId
 
         val enrollmentCode = enrollmentCodeInput.trim()
         require(enrollmentCode.length >= 20) { "注册码长度不足，请检查 NAS 端生成的注册码。" }
@@ -113,7 +113,7 @@ object NasDeviceEnrollmentClient {
             require(UUID.fromString(deviceId).toString().equals(deviceId, ignoreCase = true)) {
                 "Edge 返回的 Device ID 格式无效。"
             }
-            require(UUID.fromString(responseSiteId).toString().equals(responseSiteId, ignoreCase = true)) {
+            require(siteIdPattern.matches(responseSiteId)) {
                 "Edge 返回的 Site ID 格式无效。"
             }
             require(deviceToken.length >= 24) { "Edge 返回的设备凭据无效。" }
