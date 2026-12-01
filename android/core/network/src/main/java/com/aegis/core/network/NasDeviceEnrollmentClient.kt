@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 
 data class DeviceEnrollmentResult(
     val deviceId: String,
+    val siteId: String,
     val deviceToken: String,
     val tokenExpiresAt: String
 )
@@ -68,8 +69,8 @@ object NasDeviceEnrollmentClient {
             .build()
 
         val deviceName = listOf(Build.MANUFACTURER, Build.MODEL)
-            .map(String::trim)
-            .filter(String::isNotEmpty)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
             .distinct()
             .joinToString(" ")
             .take(160)
@@ -109,15 +110,23 @@ object NasDeviceEnrollmentClient {
 
             val json = JSONObject(responseBody)
             val deviceId = json.getString("device_id")
+            val responseSiteId = json.getString("site_id")
             val deviceToken = json.getString("device_token")
             val expiresAt = json.optString("token_expires_at")
             require(UUID.fromString(deviceId).toString().equals(deviceId, ignoreCase = true)) {
                 "Edge 返回的 Device ID 格式无效。"
             }
+            require(UUID.fromString(responseSiteId).toString().equals(responseSiteId, ignoreCase = true)) {
+                "Edge 返回的 Site ID 格式无效。"
+            }
+            require(responseSiteId.equals(siteId, ignoreCase = true)) {
+                "此注册码属于其他站点，请核对 Site ID。"
+            }
             require(deviceToken.length >= 24) { "Edge 返回的设备凭据无效。" }
 
             DeviceEnrollmentResult(
                 deviceId = deviceId,
+                siteId = responseSiteId,
                 deviceToken = deviceToken,
                 tokenExpiresAt = expiresAt
             )
