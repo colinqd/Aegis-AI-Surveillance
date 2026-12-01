@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.KeyStore
@@ -11,6 +12,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import java.util.UUID
 
 data class NasSyncConfig(
     val baseUrl: String,
@@ -26,14 +28,23 @@ object NasSyncConfigStore {
     private const val KEY_ALIAS = "aegis.nas.sync.aes"
 
     fun save(context: Context, config: NasSyncConfig) {
-        val parsedUrl = config.baseUrl.toHttpUrl()
+        val normalizedBaseUrl = config.baseUrl.trim().trimEnd('/')
+        val normalizedSiteId = config.siteId.trim()
+        val normalizedDeviceId = config.deviceId.trim()
+        val parsedUrl = normalizedBaseUrl.toHttpUrl()
         require(parsedUrl.isHttps && parsedUrl.username.isEmpty() && parsedUrl.password.isEmpty()
             && parsedUrl.query == null && parsedUrl.fragment == null) {
             "NAS endpoint must be a clean HTTPS base URL"
         }
-        require(config.siteId.isNotBlank() && config.deviceId.isNotBlank())
-        require(config.bearerToken.length >= 24)
-        val normalized = config.copy(baseUrl = config.baseUrl.trimEnd('/'))
+        requireUuid(normalizedSiteId, "Site ID")
+        requireUuid(normalizedDeviceId, "Device ID")
+        require(config.bearerToken.trim().length >= 24)
+        val normalized = config.copy(
+            baseUrl = normalizedBaseUrl,
+            siteId = normalizedSiteId,
+            deviceId = normalizedDeviceId,
+            bearerToken = config.bearerToken.trim()
+        )
         val plain = JSONObject()
             .put("baseUrl", normalized.baseUrl)
             .put("siteId", normalized.siteId)
@@ -49,7 +60,8 @@ object NasSyncConfigStore {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(CONFIG_KEY, Base64.encodeToString(payload, Base64.NO_WRAP))
-            .apply()
+            .commit()
+        check(saved) { "NAS 配置未能持久化到设备本地存储。" }
     }
 
     fun load(context: Context): NasSyncConfig? {
@@ -69,6 +81,8 @@ object NasSyncConfigStore {
                 deviceId = json.getString("deviceId"),
                 bearerToken = json.getString("bearerToken")
             )
+        }.onFailure {
+            Log.e(TAG, "nas_sync_config_unreadable: " + it.javaClass.simpleName)
         }.getOrNull()
     }
 
@@ -96,5 +110,13 @@ object NasSyncConfigStore {
         return generator.generateKey()
     }
 
+    private fun requireUuid(value: String, label: String) {
+        val parsed = runCatching { UUID.fromString(value) }.getOrNull()
+        require(parsed != null && parsed.toString().equals(value, ignoreCase = true)) {
+            label + " 必须是有效的 UUID。"
+        }
+    }
+
+    private const val TAG = "AegisNasSync"
     private const val IV_LENGTH = 12
 }
