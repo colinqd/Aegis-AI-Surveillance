@@ -57,7 +57,7 @@ object NasSyncConfigStore {
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.doFinal(plain)
         val payload = cipher.iv + encrypted
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(CONFIG_KEY, Base64.encodeToString(payload, Base64.NO_WRAP))
             .commit()
