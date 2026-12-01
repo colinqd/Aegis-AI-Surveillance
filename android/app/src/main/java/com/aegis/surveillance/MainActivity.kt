@@ -212,7 +212,6 @@ class MainActivity : ComponentActivity() {
         activityScope.launch {
             try {
                 val enrollment = NasDeviceEnrollmentClient.enroll(
-                    context = applicationContext,
                     baseUrlInput = baseUrl,
                     siteIdInput = siteId,
                     enrollmentCodeInput = enrollmentCode,
@@ -232,7 +231,12 @@ class MainActivity : ComponentActivity() {
                 // Enqueueing the worker now resumes all existing local recording jobs.
                 NasSyncScheduler.enqueue(applicationContext)
                 renderNasConfiguration(config)
-                nasStatusView.text = "设备注册成功。已有录像上传任务已加入同步队列。"
+                nasStatusView.text = if (enrollment.siteId.equals(siteId, ignoreCase = true)) {
+                    "设备注册成功。已有录像上传任务已加入同步队列。"
+                } else {
+                    "设备注册成功，但注册码所属站点与输入的 Site ID 不同。已采用服务端返回的 Site ID：" +
+                        enrollment.siteId + "。请核对站点后再继续。"
+                }
             } catch (error: Exception) {
                 nasStatusView.text = "设备注册失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
