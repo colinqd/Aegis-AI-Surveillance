@@ -102,13 +102,17 @@ class MainActivity : ComponentActivity() {
             "Edge HTTPS 地址",
             "例如：https://nas.example.com",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        )
+        ).apply {
+            setText("https://192.168.110.228:9443")
+        }
         siteIdInput = addInput(
             enrollmentSection,
             "Site ID",
             "例如：test-site-01",
             InputType.TYPE_CLASS_TEXT
-        )
+        ).apply {
+            setText("test-site-01")
+        }
         enrollmentCodeInput = addInput(
             enrollmentSection,
             "一次性设备注册码",
