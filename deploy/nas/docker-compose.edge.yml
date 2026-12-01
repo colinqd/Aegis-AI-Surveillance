@@ -1,0 +1,91 @@
+name: aegis-edge
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ${AEGIS_POSTGRES_CONTAINER:-postgres}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AEGIS_POSTGRES_DB:-aegis_edge}
+      POSTGRES_USER: ${AEGIS_POSTGRES_USER:-aegis}
+      POSTGRES_PASSWORD: ${AEGIS_POSTGRES_PASSWORD:?Set a URL-safe AEGIS_POSTGRES_PASSWORD in deploy/nas/.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - database_private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AEGIS_POSTGRES_USER:-aegis} -d ${AEGIS_POSTGRES_DB:-aegis_edge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  edge-api:
+    build:
+      context: ../../backend/edge
+      dockerfile: Dockerfile
+    image: ${AEGIS_EDGE_IMAGE:-aegis-edge-api:staging}
+    container_name: ${AEGIS_EDGE_CONTAINER:-edge-api}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AEGIS_DATABASE_URL: postgresql+psycopg://${AEGIS_POSTGRES_USER:-aegis}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB:-aegis_edge}
+      AEGIS_TOKEN_PEPPER: ${AEGIS_TOKEN_PEPPER:?Set AEGIS_TOKEN_PEPPER in deploy/nas/.env}
+      AEGIS_RECORDINGS_MOUNT_PATH: /var/lib/aegis
+      AEGIS_RECORDINGS_DIR: /var/lib/aegis/recordings
+      AEGIS_REQUIRE_RECORDINGS_MOUNT: "true"
+      AEGIS_MAX_RECORDING_BYTES: ${AEGIS_MAX_RECORDING_BYTES:-536870912}
+      AEGIS_MIN_RECORDINGS_FREE_BYTES: ${AEGIS_MIN_RECORDINGS_FREE_BYTES:-5368709120}
+      AEGIS_RECORDING_RETENTION_DAYS: ${AEGIS_RECORDING_RETENTION_DAYS:-30}
+      AEGIS_RECORDING_DELETION_ENABLED: "false"
+      AEGIS_RECORDING_TRASH_GRACE_DAYS: ${AEGIS_RECORDING_TRASH_GRACE_DAYS:-7}
+    volumes:
+      - type: bind
+        source: ${AEGIS_RECORDINGS_HOST_PATH:?Set AEGIS_RECORDINGS_HOST_PATH to the dedicated NAS recording volume}
+        target: /var/lib/aegis
+    networks:
+      - database_private
+      - edge_proxy
+    expose:
+      - "8080"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  database_private:
+    name: ${AEGIS_DB_DOCKER_NETWORK:-aegis-db}
+    driver: bridge
+    internal: true
+  edge_proxy:
+    name: ${AEGIS_DOCKER_NETWORK:-aegis-net}
+    driver: bridge
+
+volumes:
+  postgres_data:
+    name: ${AEGIS_POSTGRES_VOLUME:-aegis-postgres-data}

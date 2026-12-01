@@ -1,0 +1,58 @@
+name: Web Admin Dependency Audit
+on:
+  pull_request:
+    paths: ["web-admin/package.json", "web-admin/package-lock.json", "web-admin/.npmrc", "web-admin/scripts/**", ".github/workflows/web-admin-security-audit.yml"]
+  push:
+    branches: ["main"]
+    paths: ["web-admin/package.json", "web-admin/package-lock.json", "web-admin/.npmrc", "web-admin/scripts/**", ".github/workflows/web-admin-security-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the committed dependency graph
+        run: npm ci
+      - name: Generate and enforce dependency audit report
+        shell: bash
+        run: |
+          set +e
+          npm audit --audit-level=high --json > npm-audit.json
+          audit_exit=$?
+          set -e
+          node scripts/print-audit-summary.cjs npm-audit.json
+          AUDIT_EXIT="$audit_exit" node - <<'NODE'
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync("npm-audit.json", "utf8"));
+          const counts = report.metadata?.vulnerabilities;
+          const auditExit = Number(process.env.AUDIT_EXIT);
+          if (!counts) {
+            console.error("npm audit did not return vulnerability metadata; refusing to treat this as a clean audit.");
+            process.exit(2);
+          }
+          console.log(JSON.stringify(counts, null, 2));
+          if ((counts.high || 0) > 0 || (counts.critical || 0) > 0) {
+            console.error("High/Critical dependency advisories must be remediated.");
+            process.exit(1);
+          }
+          if (auditExit !== 0) {
+            console.error("npm audit returned a non-zero exit despite no High/Critical counts; inspect the report.");
+            process.exit(auditExit);
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-admin-dependency-inventory
+          path: |
+            web-admin/package-lock.json
+            web-admin/npm-audit.json
+          if-no-files-found: warn
+          retention-days: 7

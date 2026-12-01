@@ -1,0 +1,55 @@
+name: aegis-nas-console
+
+services:
+  web-console:
+    build:
+      context: ../../web-admin
+      dockerfile: Dockerfile
+    image: ${AEGIS_WEB_IMAGE:-aegis-web-admin:local}
+    restart: unless-stopped
+    environment:
+      AEGIS_HOSTNAME: ${AEGIS_HOSTNAME:?Set AEGIS_HOSTNAME in deploy/nas/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in deploy/nas/.env}
+      AEGIS_EDGE_UPSTREAM: ${AEGIS_EDGE_UPSTREAM:?Set AEGIS_EDGE_UPSTREAM in deploy/nas/.env}
+      AEGIS_TLS_DIRECTIVE: ${AEGIS_TLS_DIRECTIVE:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge_backend
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  edge_backend:
+    external: true
+    name: ${AEGIS_DOCKER_NETWORK:-aegis-net}
+
+volumes:
+  caddy_data:
+    name: ${AEGIS_CADDY_DATA_VOLUME:-aegis-caddy-data}
+  caddy_config:
+    name: ${AEGIS_CADDY_CONFIG_VOLUME:-aegis-caddy-config}

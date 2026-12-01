@@ -1,0 +1,134 @@
+name: Edge API CI
+
+on:
+  push:
+    paths:
+      - "backend/edge/**"
+      - "deploy/nas/staging-preflight.sh"
+      - "deploy/nas/docker-compose.edge.yml"
+      - "backend/edge/Dockerfile"
+      - "backend/edge/.dockerignore"
+      - "deploy/nas/db-migrations.sh"
+      - "deploy/nas/backup-restore-drill.py"
+      - ".github/workflows/edge-ci.yml"
+  pull_request:
+    paths:
+      - "backend/edge/**"
+      - "deploy/nas/staging-preflight.sh"
+      - "deploy/nas/docker-compose.edge.yml"
+      - "backend/edge/Dockerfile"
+      - "backend/edge/.dockerignore"
+      - "deploy/nas/db-migrations.sh"
+      - "deploy/nas/backup-restore-drill.py"
+      - ".github/workflows/edge-ci.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: aegis_edge
+          POSTGRES_USER: aegis
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis -d aegis_edge"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend/edge
+    env:
+      AEGIS_TOKEN_PEPPER: ci-only-pepper-value-with-more-than-32-characters
+      AEGIS_DATABASE_URL: postgresql+psycopg://aegis:ci-only-password@localhost:5432/aegis_edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/edge/pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - name: Assert migration upgrade is guarded
+        shell: bash
+        run: |
+          set +e
+          bash ../../deploy/nas/db-migrations.sh upgrade > /tmp/aegis-migration-guard.log 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 2
+          grep -q "AEGIS_DEPLOYMENT_ENV=staging" /tmp/aegis-migration-guard.log
+      - name: Assert backup restore refuses missing staging confirmation
+        shell: bash
+        run: |
+          set +e
+          env -u AEGIS_DATABASE_URL -u AEGIS_RESTORE_DATABASE_URL -u AEGIS_RESTORE_TARGET_CLASS -u AEGIS_RESTORE_CONFIRM \
+            python ../../deploy/nas/backup-restore-drill.py > /tmp/aegis-backup-guard.log 2>&1
+          status=$?
+          set -e
+          test "$status" -ne 0
+          grep -q "AEGIS_DATABASE_URL" /tmp/aegis-backup-guard.log
+      - name: Apply all migrations to PostgreSQL 16
+        run: python -m alembic -c alembic.ini upgrade head
+      - name: Verify database is at all repository heads
+        run: |
+          python scripts/check_migrations.py
+          bash ../../deploy/nas/db-migrations.sh check
+      - name: Compile and syntax-check deployment safety tools
+        run: |
+          python -m compileall -q aegis_edge migrations tests scripts
+          python -m py_compile ../../deploy/nas/backup-restore-drill.py
+          bash -n ../../deploy/nas/db-migrations.sh
+          bash -n ../../deploy/nas/staging-preflight.sh
+          bash -n ../../deploy/nas/tls-check.sh
+          bash -n ../../deploy/nas/acceptance.sh
+      - name: Build non-root Edge API image
+        run: docker build -t aegis-edge-api:ci .
+      - name: Exercise private-container PostgreSQL backup and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKUP_DIR="$(mktemp -d)"
+          cleanup() {
+            docker rm -f aegis-backup-postgres >/dev/null 2>&1 || true
+            rm -rf "$BACKUP_DIR"
+          }
+          trap cleanup EXIT
+
+          docker run -d --name aegis-backup-postgres \
+            -e POSTGRES_DB=aegis_edge \
+            -e POSTGRES_USER=aegis \
+            -e POSTGRES_PASSWORD=ci-only-password \
+            -p 127.0.0.1:5433:5432 postgres:16
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec aegis-backup-postgres pg_isready -U aegis -d aegis_edge >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+
+          CI_DB_URL="postgresql+psycopg://aegis:ci-only-password@127.0.0.1:5433/aegis_edge"
+          AEGIS_DATABASE_URL="$CI_DB_URL" python -m alembic -c alembic.ini upgrade head
+          docker exec aegis-backup-postgres createdb -U aegis -O aegis aegis_edge_restore_drill
+
+          AEGIS_DEPLOYMENT_ENV=staging \
+          AEGIS_SOURCE_DATABASE_CLASS=staging \
+          AEGIS_POSTGRES_CONTAINER=aegis-backup-postgres \
+          AEGIS_DATABASE_URL="$CI_DB_URL" \
+          AEGIS_RESTORE_DATABASE_URL="postgresql://aegis:ci-only-password@127.0.0.1:5433/aegis_edge_restore_drill" \
+          AEGIS_RESTORE_TARGET_CLASS=isolated-staging \
+          AEGIS_RESTORE_CONFIRM=RESTORE_TO_EMPTY_STAGING_DATABASE \
+          AEGIS_BACKUP_DIR="$BACKUP_DIR" \
+            python ../../deploy/nas/backup-restore-drill.py
+
+          RESTORED_HEAD="$(docker exec aegis-backup-postgres psql -U aegis -d aegis_edge_restore_drill -X -A -t -c 'SELECT version_num FROM alembic_version')"
+          test "$RESTORED_HEAD" = "0008_site_admin_rbac"
+      - run: python -m pytest -q

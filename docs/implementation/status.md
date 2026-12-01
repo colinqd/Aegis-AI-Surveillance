@@ -1,27 +1,208 @@
 # Implementation status
 
-## Repository bootstrap
+## Implemented in the current development branch
 
-- [x] Repository README and ignore rules.
-- [x] Architecture overview and privacy/data-residency decisions.
-- [x] MG996R / ESP32 hardware wiring and mechanical qualification notes.
-- [x] ESP32 PlatformIO project baseline and serial JSON control loop.
-- [x] PTZ command JSON Schema.
+- [x] Repository README, ignore rules, architecture overview, and privacy/data-residency decisions.
+- [x] ESP32 MG996R hardware guidance, conservative limits, PlatformIO source baseline, and PTZ command schema.
+- [x] INIT-011 device enrollment with one-time site-scoped grants and HMAC-SHA-256 device credentials.
+- [x] INIT-012 persisted device heartbeats and last-seen tracking.
+- [x] INIT-013 idempotent event ingestion with transactional event + outbox insertion.
+- [x] INIT-014 leased MQTT QoS 1 outbox publisher with TLS, retries, dead-letter state, and a strict Central payload allowlist.
+- [x] Alembic initial Edge database migration and Python CI workflow.
+- [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
+- [x] Android camera foreground service lifecycle baseline.
+- [x] CameraX back-camera video capture and rolling 45-second segments in app-private storage; finalized files are inspected and only H.264 AVC (`video/avc`) is accepted.
+- [x] Segment finalization metadata: duration, byte size, SHA-256, and start/end timestamps; UUID segment IDs match the NAS API contract.
+- [x] Android recording disk-pressure guard: stop below 512 MiB free, resume at 1 GiB, check every 10 seconds, and retry while waiting.
+- [x] Room v3 recording segment index and durable upload-job queue with non-destructive v1-to-v2 and v2-to-v3 migrations.
+- [x] Durable event capture windows and idempotent event-to-segment links; overlapping finalized segments are marked PINNED.
+- [x] Android debug-build CI workflow and recording-policy unit tests.
 
-## Not yet implemented
+## Not yet implemented or validated
 
-- [ ] Edge database models and Alembic migrations.
-- [ ] Enrollment grant persistence, device token hashing/rotation/revocation, and site-scoped authorization.
-- [ ] Heartbeat upsert and device last-seen persistence.
-- [ ] Event API idempotency and transactional event + outbox writes.
-- [ ] Outbox lease/retry/dead-letter publisher and Central privacy allowlist enforcement.
-- [ ] Android multi-module Gradle project, CameraX foreground service, Room persistence, and on-device AI integration.
-- [ ] Android visual tracker and PTZ controller integration.
-- [ ] ESP32 MQTT over TLS, per-device credentials/ACL, command ACK/state telemetry, watchdog, and secure OTA.
-- [ ] Automated tests, CI, dependency scanning, and deployment validation.
+- [ ] Frame-accurate pre-event ring buffer or short-chunk clip extraction; current pinning retains whole overlapping 45-second segments.
+- [ ] Automatic event-source integration that invokes the recording marker.
+- [x] Soft 10 GiB recording quota, six-hour retention worker, and seven-day expiry for unconfigured non-pinned recordings; active/retrying uploads and event-pinned segments are protected.
+- [x] Durable Room NAS upload queue, Android Keystore AES-GCM credential storage, WorkManager network-constrained uploader, idempotency/digest headers, retry handling, periodic reconciliation, and server-side digest verification tests.
+- [x] Site-local FastAPI streaming receiver with device/site authorization, SHA-256 validation, bounded streaming writes, idempotency, metadata sidecars, and a configurable NAS free-space reserve.
+- [x] Authenticated NAS storage status endpoint and fail-closed mount validation to prevent writes to the container root when the NAS volume is absent.
+- [ ] NAS enrollment/configuration UI, event-window expiry, NAS-side archival/deletion retention policy, and end-to-end Android-to-NAS deployment verification.
+- [ ] Android real-time inference model loading and person/animal/face/fall pipelines.
+- [ ] Device enrollment UI, authenticated Edge REST calls, and MQTT TLS client integration.
+- [ ] Android reboot recovery, thermal/battery policy, OEM-specific 24/7 soak tests, and WebRTC preview/two-way audio.
+- [ ] Central ingestion consumer and end-to-end outbox integration tests against PostgreSQL + MQTT.
+- [ ] ESP32 MQTT/TLS transport, per-device ACL, ACK/state telemetry, replay protection, secure OTA, and physical servo qualification.
+- [ ] Full system deployment and end-to-end acceptance tests.
 
 ## Validation status
 
-The ESP32 firmware is a source baseline only. It has not been compiled, flashed, or tested against physical servos in this repository workflow. The serial interface is for controlled bench testing only; it is not a production network control channel. Calibrate PWM pulse widths and mechanical travel limits with the phone removed before connecting the full payload.
+The current branch contains source code and CI workflows. Edge API CI passed for integrity implementation commit efd4c71. Android CI for the same head is still running; no physical NAS restore or Android hardware validation has been performed. No physical Android/NAS hardware validation has been performed. The CameraX recorder has not yet been tested on a physical Android device. No claim is made that camera capture, H.264 segment output, 24/7 operation, AI accuracy, MQTT broker integration, or physical servo behavior has been hardware-validated. Android/OEM camera and foreground-service behavior must be qualified on the actual target devices.
 
-No claim is made that Android 24/7 operation, AI detection accuracy, database durability, or remote media streaming has been validated.
+- [x] NAS PostgreSQL recording index with Alembic revision 0002, idempotent upload upsert, per-device recording listing, and JSON sidecar retained as filesystem metadata.
+- [x] NAS event-to-recording association API; event-linked segments become protected and are excluded from retention candidates.
+- [x] NAS retention preview API with expiry deadlines, disk-file existence checks, and explicit preview-only/no-delete behavior.
+- [x] NAS retention operator workflow: preview-only default, explicit deletion enable flag, DELETE_PENDING -> same-volume .trash rename -> grace-period purge, crash recovery, path traversal protection, and action audit records.
+- [x] NAS integrity scan and recovery manifest: indexed-file existence, size and SHA-256 verification, path/symlink safety checks, orphan MP4 discovery, persistent integrity outcomes, and append-only scan ledger. Scan never mutates media files.
+- [x] INIT-018 per-site NAS quota policy, warning/critical thresholds, operator-only policy CLI with audit trail, quota-aware capacity status, and upload-time hard quota rejection.
+- [ ] Authenticated site-admin UI/API for storage policy, capacity history/trend metrics, tiered event retention, and a tested end-to-end restore runbook remain outstanding.
+
+
+## INIT-018 validation notes
+
+Per-site quotas are opt-in and are not retroactively assigned to sites. The capacity endpoint reports indexed site usage separately from physical NAS volume usage. Upload admission uses the site policy row lock and a conservative indexed-byte sum; filesystem reconciliation and multi-process load testing remain required before treating quotas as a strict accounting boundary.
+
+- [x] INIT-019 durable upload quota reservations, PostgreSQL per-site serialized admission, lease renewal, actual-byte reconciliation, atomic index/reservation commit, failure release, expiry reclamation, and reserved-capacity reporting.
+- [ ] PostgreSQL multi-process contention tests, NAS throughput/interrupt testing, and reservation reconciliation soak tests remain outstanding.
+
+
+## INIT-020 event-aware retention and legal holds
+
+- [x] Site-scoped retention rules by exact event type + severity, with severity-wide wildcard fallback and existing global retention as fallback.
+- [x] Event-to-recording association extends the segment deadline but does not create an indefinite legal hold.
+- [x] Operator-managed legal holds with required actor/reason, mandatory release reason, and append-only retention audit records.
+- [x] Retention preview, trash transition, and grace-period purge all exclude active legal holds; event links remain as evidence associations but no longer block expiry by themselves.
+- [ ] Existing legacy event-linked rows remain conservatively protected; review/backfill is required before any policy-based release.
+- [ ] Site-admin authenticated policy/hold API, UI, legal/compliance workflow, and PostgreSQL concurrency tests remain outstanding.
+
+
+## INIT-021 site administration and storage governance
+
+- [x] Site-scoped management identities with HMAC-SHA-256 bearer-token digests, expiry, revocation and role constraint.
+- [x] RBAC roles: viewer (read), operator (read + place Legal Hold), site_admin (policy changes, hold release, user lifecycle and audit).
+- [x] Site isolation checks on all administrative routes; device credentials remain separate.
+- [x] Admin APIs for quota policy, event retention policy, recording metadata, Legal Holds, retention preview, user lifecycle and audit history.
+- [x] Site capacity snapshot table, collector CLI and history endpoint; collection requires trusted scheduler configuration.
+- [x] No HTTP physical-delete endpoint; existing two-key operator deletion gate remains unchanged.
+- [ ] React/Tauri management UI, OIDC/SSO + MFA, token rotation, approval workflow and external immutable audit export remain outstanding.
+- [ ] PostgreSQL multi-session RBAC, legal-hold race and policy update concurrency tests remain outstanding.
+- [ ] INIT-021 Edge API and Android CI validation for final branch head is pending.
+
+
+## INIT-022 Web Management Console
+
+- [x] React + TypeScript + Vite console scaffold under `web-admin/`.
+- [x] Overview: physical volume, site quota, recording index/status and capacity summary.
+- [x] Recordings: paginated site-wide metadata, integrity state, active Legal Hold indicator, hold placement and read-only retention preview.
+- [x] Retention: event/severity policy editor and per-site storage quota editor; no arbitrary retention or quota defaults are imposed.
+- [x] Legal Holds: active/history list; Site Admin-only release requires a reason and server-side audit.
+- [x] Administration: Site Admin-only user creation/revocation and audit log; newly issued token is shown once in the active browser session.
+- [x] Browser bearer credentials are memory-only; no localStorage/sessionStorage persistence, cookies omitted, no media download or physical-delete UI.
+- [x] Added authenticated `GET /api/v1/admin/sites/{site_id}/me` so UI role gating is derived from the server-authenticated identity rather than a browser-selected role; site scope is enforced.
+- [x] Added API tests for identity response and cross-site rejection.
+- [x] Added Web Admin CI workflow and deployment/security notes.
+- [x] INIT-022 Edge API CI: compileall passed; 38 tests passed, 1 warning (workflow run 46218511522).\n- [x] Web Admin CI: TypeScript type-check and Vite production build passed (workflow run 46218511532).\n- [ ] Android CI for the same head is still assembling the debug APK (workflow run 46218511513).
+- [ ] Same-origin HTTPS reverse proxy deployment, OIDC/SSO + MFA, approval workflow, browser session renewal and production usability testing remain follow-up work.
+
+The console is a functional API-backed first release, not a production SSO portal. The UI role is informational only; Edge API RBAC remains authoritative for every request. No NAS or camera hardware deployment was performed in this phase.
+
+
+## INIT-023 Web Console hardening and NAS deployment preparation
+
+- [x] Added site-scoped read-only event timeline API with bounded pagination, severity/event-type/time filters, recording associations and summary allowlist.
+- [x] Added API test coverage for event-to-recording association, site isolation, metadata minimization and invalid time ranges.
+- [x] Added capacity history trend chart using the existing trusted snapshot collector API; no synthetic samples or arbitrary defaults.
+- [x] Added automated role-capability and trend-projection unit tests.
+- [x] Added Playwright browser smoke tests for authenticated overview, capacity chart, event timeline and Viewer role gating; test API is mocked.
+- [x] Added 30-minute inactivity logout and immediate memory-session clearing on HTTP 401; bearer token remains non-persistent.
+- [x] Added a multi-stage Caddy container image for same-origin HTTPS static hosting and `/api/*` reverse proxy.
+- [x] Added NAS deployment, TLS, capacity-scheduler, backup/restore and role acceptance runbook.
+- [ ] Live NAS deployment, real browser/API end-to-end tests, PostgreSQL multi-process contention tests, external identity federation/MFA and physical restore drill remain outstanding.
+
+
+### INIT-023 CI validation snapshot
+- Edge API CI on `1d7dc3958f24720e424c4c343bc41d1668d91bed`: compileall passed; **40 tests passed, 1 warning** (run `46238435584`).
+- Web Admin CI on the same head: unit tests and TypeScript/Vite production build passed; Playwright browser smoke tests passed (run `46238435589`). Docker image build and Caddy configuration validation were still running at the time of this status update.
+- Android CI for the unchanged Android source tree passed on `41a0d554419cf0bb07fc8ef6eae2116c9a5a64f4` (run `46238181085`); a newer branch-head run is in progress.
+- CI package installation reported six npm dependency advisories (3 moderate, 1 high, 2 critical). These have not yet been individually triaged; review and remediation are required before production promotion.
+- Browser E2E tests use a mocked API contract. No actual NAS, DNS, ACME certificate, live Edge API, Android device, or physical restore test has been performed.
+
+
+## INIT-024 — Dependency security and NAS deployment acceptance
+
+- [x] Upgraded `vite` to 8.4.0, `@vitejs/plugin-react` to 6.3.0, `vitest` to 5.1.2 and `@playwright/test` to 1.65.1; pinned the selected toolchain versions and declared Node.js 22.12+ as the runtime minimum.
+- [x] Restricted Vite development and preview servers to loopback (`127.0.0.1`) instead of binding to every network interface.
+- [x] Added an npm High/Critical audit gate and a separate audit-inventory workflow intended to export the generated npm lockfile and advisory report.
+- [x] Added Caddy health endpoint and optional `tls internal` support for LAN-only deployments.
+- [x] Added hardened Docker Compose deployment with an external private Edge network, only Caddy published, read-only root filesystem, dropped capabilities, persistent Caddy state, healthcheck and log rotation.
+- [x] Added NAS preflight and non-destructive role/security acceptance scripts covering HTTPS, response headers, 401/403 boundaries, site identity, no-store, and data-field minimization.
+- [ ] Commit and verify `package-lock.json`; then switch CI and Docker to `npm ci`. CI inventory export has not succeeded because GitHub Actions jobs for recent commits failed before runner steps and produced no logs/artifacts.
+- [ ] Re-run dependency audit against the generated lockfile and confirm zero High/Critical findings. Public advisories identify patched Vitest lines (Vitest 5.1.2) and Vite security fixes; actual post-upgrade npm audit remains unverified.
+- [ ] Live NAS Compose deployment, public ACME or trusted internal CA issuance, role-based acceptance using live credentials, PostgreSQL deployment review and restore drill remain outstanding.
+- [ ] Keep PR #1 Draft and do not merge until a lockfile is committed, CI is green on the final head, and a staging NAS acceptance run is recorded.
+
+
+### INIT-024 validation status at commit 4c06527
+- The previous verified baseline is commit `4bf9fb410c9bfd7027cc655ad6bd6c5afd33cb25e`: Web Admin tests/build, Docker image and Caddy validation passed; Edge API CI passed (40 tests on a later source-equivalent run) and Android Debug APK assembly passed.
+- INIT-024 upgrades and new deployment scripts are committed, but they are not yet CI-verified. GitHub Actions runs on subsequent heads returned failed jobs with `steps=null`, no runner logs and no downloadable artifacts. This is an Actions execution blocker; it does not establish whether the new dependency tree builds or fails.
+- `package-lock.json` is still absent. The README was corrected to use `npm install` temporarily and to prohibit claiming `npm ci` reproducibility until a lockfile is generated, reviewed and committed.
+- The npm package versions have been bumped and the CI High/Critical audit gate is configured, but post-upgrade `npm audit` has not successfully run; zero advisories must not be claimed.
+- NAS Compose, preflight and role acceptance scripts are committed. Bash syntax was checked locally and the Compose YAML was parsed locally; Docker Compose/Caddy runtime validation after INIT-024 and live NAS deployment remain outstanding.
+- PR #1 remains Open/Draft and is not merged.
+
+### INIT-024 final-head CI observation — 9ce97427827a0f79055b7c2fcf0d85c4b1bd7a44
+- Web Admin CI, Dependency Audit, Edge API CI and Android CI were all triggered for this PR head.
+- All four returned failure before any job steps were reported (steps=null); downloading their job logs returns a missing-log/404 response. No package installation, audit, build, tests, Docker/Compose validation or Android assembly result is available for this head.
+- The previously green CI baseline remains 4bf9fb410c9bfd7027cc655ad6bd6c5afd33cb25e. It does not validate the INIT-024 dependency upgrades and NAS deployment changes.
+- README now accurately states that the lockfile is missing and npm install is temporary. No package-lock.json exists in the branch tree.
+- Preflight/acceptance Bash scripts were syntax-checked locally and the Compose YAML was parsed locally; live Docker daemon, Caddy config, DNS/TLS, Edge API credentials and NAS deployment have not been validated.
+
+
+### INIT-024 deployment review follow-up
+- Corrected the Compose healthcheck after review: probing the hostname-based HTTPS site through plain HTTP at `127.0.0.1:80` was not a reliable match for the configured Caddy virtual host and could interact with automatic HTTP-to-HTTPS behavior.
+- Added an explicit `http://127.0.0.1:8080` health-only listener in Caddy and changed the container healthcheck to use it. The listener is bound to container loopback and port 8080 is not published; the public HTTPS `/healthz` endpoint remains for external checks.
+- Runtime validation of this Caddy listener and Compose healthcheck is still pending Docker/Caddy execution on the latest branch head.
+
+
+### INIT-024 latest verification snapshot — code head `1df43179e93ad4cb1799d8430bfb20f29c8ee51f`
+- Full NAS Compose YAML parsed locally with PyYAML. Structural assertions confirmed the healthcheck targets `127.0.0.1:8080/healthz`, port 8080 is not published, and the container remains read-only with all capabilities dropped except `NET_BIND_SERVICE`.
+- Local environment does not contain Docker, Caddy or ShellCheck. The updated Caddyfile has not been runtime-validated; Docker Compose normalization, image build, container health, TLS issuance and live NAS acceptance remain unverified.
+- Latest pre-documentation-update PR-head Actions runs: Android CI `46250968408`, Web Admin CI `46250968378`, Edge API CI `46250968383`, Dependency Audit `46250968357`. All four ended as failure before runner steps; each job reports `steps=null` and `logs_url=null`, and each run has no artifacts. These are runner-initialization failures, not test results.
+- `web-admin/package-lock.json` remains absent. No post-upgrade npm audit result or zero-High/Critical finding has been established.
+
+
+### INIT-024 Docker build policy follow-up — code head `963d2ef6ac321cf888d594d00c0e6b7be3955cab`
+- Updated the Web Admin Docker build stage to copy `.npmrc` before `npm install`, so the declared npm engine/audit/fund policies are active during image dependency resolution.
+- The image still uses `npm install` because there is no committed `package-lock.json`; this does not provide a reproducible dependency graph.
+- Latest PR-head runs for this code commit: Web Admin CI `46251121960`, Dependency Audit `46251121955`, Android CI `46251121977`, Edge API CI `46251121963`. All four failed before runner steps; job summaries contain `steps=null`, `logs_url=null`, and the runs produced no artifacts. No build, test, audit or Android assembly result is available.
+
+
+### INIT-024 hosted-runner diagnostic — 2026-11-29
+- Added a temporary minimal workflow `.github/workflows/runner-diagnostics.yml` using `ubuntu-22.04`. It performs no checkout and invokes no third-party actions; its steps only print runner metadata and probe npm registry DNS/HTTPS.
+- Diagnostic run `46273521203` failed before the first diagnostic step. Job `141379507552` has label `ubuntu-22.04`, but `runner_id=0`, empty `runner_name`, zero steps, and a two-second lifetime. The four existing CI jobs on the same commit show the same pre-runner pattern, including Edge API, Android, Web Admin and Dependency Audit. This is consistent with hosted-runner assignment/startup failure, not a failure inside the project build or test commands; the exact GitHub-side reason is not exposed in the available job payload/logs.
+- The official GitHub Status page currently reports Actions operational. It records a separate Actions incident on November 29, 2026, 03:22–03:48 UTC; this repository's diagnostic run began at 14:33:54 UTC, so the public incident does not explain this later run by itself.
+- Local npm networking is unavailable in the execution environment: DNS resolution fails for `registry.npmjs.org`, `registry.npmmirror.com`, `github.com`, `api.github.com`, and `example.com`; `npm ping` returns `EAI_AGAIN`; npm cache contains zero entries. A real npm-generated lockfile cannot be produced in this environment. Do not generate a fabricated lockfile.
+- Remaining investigation requires checking the repository owner's GitHub Actions billing/usage and repository Actions policy, then reading the exact startup annotation in the GitHub Actions UI. GitHub's billing documentation states private-repository hosted-runner use is subject to account-plan included compute and additional billing/usage limits.
+
+
+### INIT-024 lockfile and dependency audit closure — 2026-11-30
+- Hosted Runner diagnosis now succeeds on public repository runners. Ubuntu 22.04 was assigned a nonzero runner ID; npm registry DNS and HTTPS succeeded, and `npm ping` returned PONG.
+- The Web Admin Dependency Audit workflow generated a real npm 10.9.9 lockfile on GitHub Actions, ran `npm ci`, and completed successfully on run `46326293200`. It committed `web-admin/package-lock.json` to this development branch (commit `67f93223ae2985a405f23cb10d1fa6b71219886f`). The file uses lockfileVersion 3 and contains 77 package entries.
+- The associated machine-readable audit report records **0 info, 0 low, 0 moderate, 0 high and 0 critical** advisories (76 dependencies in npm audit metadata). This is a point-in-time registry audit; it does not guarantee future advisories will remain zero.
+- The audit job successfully installed the committed dependency graph with `npm ci`, exported the lockfile and audit JSON artifact (run `46326293200`, artifact `15335763556`), and committed the generated lockfile.
+- Web Admin CI and the Docker build now use `npm ci` against the committed lockfile. The dependency audit workflow no longer regenerates or writes the lockfile; it verifies the committed graph and uploads an audit artifact.
+- The first revision of the audit gate had a shell-to-Node variable-scope bug; it was corrected before the successful run. The final audit gate requires vulnerability metadata and fails on any High/Critical finding or an npm audit error.
+- Latest code/documentation changes after that successful audit have triggered fresh final-head CI. Those results must be checked before claiming the latest branch head is fully green.
+- Live NAS deployment, public DNS/ACME issuance, trusted internal CA validation, live role acceptance, database migration/restore drill, and hardware operation remain outstanding.
+
+
+### INIT-024 final-head CI validation — commit `f587781946abd9786fcadcf2894edcb7484086aa` — 2026-11-30
+- **All five latest-head workflows passed:** Web Admin CI `46326472656`, Web Admin Dependency Audit `46326472664`, Edge API CI `46326472796`, Android CI `46326472641`, and Hosted Runner Diagnostics `46326472764`.
+- Web Admin CI passed with committed-lockfile `npm ci`, High/Critical audit gate, NAS Bash syntax checks, Docker Compose configuration validation, Vitest tests, TypeScript/Vite build, Playwright E2E, Docker image build and Caddy validation for both public ACME and `tls internal` configuration.
+- Dependency Audit passed `npm ci` and `npm audit --audit-level=high`; artifact `15336396010` contains the committed lockfile and report. Reported counts are 0 info, 0 low, 0 moderate, 0 high, 0 critical.
+- Edge API CI passed dependency installation, compileall and pytest. Android CI passed Debug APK assembly. Hosted Runner Diagnostics passed on an assigned Ubuntu 22.04 runner; npm registry DNS, HTTPS and npm ping succeeded.
+- These results validate CI and build artifacts only. They do not constitute a live NAS deployment, public DNS/ACME issuance, trusted internal CA client verification, live API role acceptance, PostgreSQL restore drill, 24/7 Android soak test, AI detection accuracy evaluation or physical PTZ/servo validation.
+- PR #1 remains Open/Draft and unmerged. Do not promote to production until the site-specific deployment acceptance and operational restore/security checks are completed.
+
+
+### INIT-025 implementation and validation snapshot — 2026-11-30
+- Added a first-time NAS staging Edge/PostgreSQL stack (`deploy/nas/docker-compose.edge.yml`) and non-root Edge API image (`backend/edge/Dockerfile`). PostgreSQL is attached only to an internal DB network; Edge API joins DB + Console proxy networks; Console joins only the proxy network. Neither DB nor Edge API publishes host ports.
+- Added two-stage host/runtime preflight, actual recording bind-mount and UID 10001 write checks, PostgreSQL named-volume persistence check, and no-host-port/network-isolation verification.
+- Added guarded Alembic database-head verification/upgrade. Upgrade requires staging classification, explicit confirmation and `AEGIS_BACKUP_VERIFIED=true`.
+- Added PostgreSQL custom-format backup + isolated restore drill. It supports running pg_dump/pg_restore/psql inside the private Postgres container, avoids exposing a DB port, refuses a non-empty target and compares Alembic revisions and user-relation counts. Archive staging is mode 0600 and removed after restore; backup archives themselves are not encrypted by the script and must be stored on an encrypted, ACL-restricted NAS volume.
+- Added public-ACME/internal-CA TLS acceptance, role acceptance CA support, staging runbook, Android field-soak protocol, APK SHA-256 manifest and CI artifact upload.
+- **Latest HEAD `984830eb5d9f4b1c4e340ac99a432d40f2eabbc7`: all five workflows passed.** Web Admin CI `46329836740`; Dependency Audit `46329836811`; Edge API CI `46329836802`; Android CI `46329836844`; Hosted Runner Diagnostics `46329836813`.
+- Edge CI on the latest head applied all Alembic migrations to PostgreSQL 16 through `0008_site_admin_rbac`, verified repository/database heads, built the non-root Edge image, executed an actual PostgreSQL container-local custom-format dump and restore to a separate empty database, checked revision/object-count parity, and passed pytest.
+- Web Admin CI passed npm ci, npm audit gate, all NAS script syntax/compile checks, both Compose config models, unit tests, TypeScript/Vite build, Playwright E2E, Console Docker image build and Caddy ACME/internal TLS configuration validation.
+- Dependency audit passed against committed lockfile; artifact `15336983617` contains the lockfile/report. Runner diagnostics passed on hosted Ubuntu 22.04. Android CI assembled Debug APK, generated SHA-256 manifest and uploaded artifact `15336824754` (`aegis-android-debug-apk`, about 11.3 MB, 7-day retention).
+- **Not yet a live site acceptance:** no real NAS host/DNS/ACME or internal CA, staging credentials/site IDs, PostgreSQL NAS volume, recording-media snapshot restore, live RBAC execution, or physical Android device was available to this CI run. The Android foreground service is not yet wired end-to-end to CameraX segmented recording and NAS sync; 24-hour monitoring/soak is therefore not claimed. Operator must follow `docs/deployment/init-025-staging-acceptance.md` and `android/docs/INIT-025-physical-device-soak.md` before production promotion.
+- PR #1 remains Open/Draft and unmerged.

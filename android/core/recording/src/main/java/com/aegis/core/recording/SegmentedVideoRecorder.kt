@@ -1,0 +1,282 @@
+package com.aegis.core.recording
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import androidx.camera.core.CameraSelector
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.UUID
+
+data class FinalizedSegment(
+    val file: File,
+    val startedAtEpochMs: Long,
+    val endedAtEpochMs: Long,
+    val durationMillis: Long,
+    val sizeBytes: Long,
+    val sha256: String,
+    val videoMimeType: String
+)
+
+/**
+ * Owns a CameraX video use case and rolls H.264 MP4 files at the configured segment interval.
+ *
+ * Audio is intentionally disabled in this first implementation. The recorder writes only to the
+ * app-specific Movies/Aegis directory; it does not upload or expose recordings to other apps.
+ */
+class SegmentedVideoRecorder(
+    context: Context,
+    private val lifecycleOwner: LifecycleOwner,
+    private val policy: RecordingPolicy = RecordingPolicy(),
+    private val onSegmentFinalized: (FinalizedSegment) -> Unit,
+    private val onError: (String) -> Unit
+) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainExecutor = ContextCompat.getMainExecutor(appContext)
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val stopping = AtomicBoolean(false)
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var activeRecording: androidx.camera.video.Recording? = null
+    private var rolloverTask: Runnable? = null
+    private var storageCheckTask: Runnable? = null
+    private var waitingForStorage = false
+    private val storageGuard = RecordingStorageGuard()
+    private var segmentStartedAtMs = 0L
+    private var segmentSequence = 0L
+    private var started = false
+
+    fun start() {
+        if (started || stopping.get()) return
+        started = true
+        val providerFuture = ProcessCameraProvider.getInstance(appContext)
+        providerFuture.addListener({
+            if (stopping.get()) return@addListener
+            try {
+                val provider = providerFuture.get()
+                cameraProvider = provider
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(
+                        QualitySelector.from(
+                            Quality.FHD,
+                            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                        )
+                    )
+                    // Apply the configured target; otherwise CameraX selects its own default.
+                    .setTargetVideoEncodingBitRate(policy.targetBitrate)
+                    .build()
+                val capture = VideoCapture.withOutput(recorder)
+                provider.unbindAll()
+                bindCamera(provider, capture)
+                videoCapture = capture
+                startNextSegment()
+                scheduleStorageChecks()
+            } catch (error: Exception) {
+                reportError("camera_bind_failed: ${error.message ?: error.javaClass.simpleName}")
+            }
+        }, mainExecutor)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun bindCamera(
+        provider: ProcessCameraProvider,
+        capture: VideoCapture<Recorder>
+    ) {
+        provider.bindToLifecycle(
+            lifecycleOwner,
+            CameraSelector.DEFAULT_BACK_CAMERA,
+            capture
+        )
+    }
+
+    fun stop() {
+        if (!stopping.compareAndSet(false, true)) return
+        rolloverTask?.let(mainHandler::removeCallbacks)
+        rolloverTask = null
+        storageCheckTask?.let(mainHandler::removeCallbacks)
+        storageCheckTask = null
+        val recording = activeRecording
+        activeRecording = null
+        recording?.stop()
+        videoCapture?.let { cameraProvider?.unbind(it) }
+        videoCapture = null
+        cameraProvider = null
+        if (recording == null) ioExecutor.shutdown()
+    }
+
+    private fun startNextSegment() {
+        if (stopping.get()) return
+        val capture = videoCapture ?: return
+        val directory = File(
+            appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appContext.filesDir,
+            "Aegis"
+        )
+        if (!directory.exists() && !directory.mkdirs()) {
+            reportError("recording_directory_unavailable")
+            return
+        }
+
+        val availableBytes = storageGuard.availableBytes(directory)
+        if (!storageGuard.canResume(availableBytes)) {
+            waitingForStorage = true
+            reportError("recording_paused_low_storage available_bytes=$availableBytes")
+            rolloverTask?.let(mainHandler::removeCallbacks)
+            rolloverTask = Runnable { startNextSegment() }.also {
+                mainHandler.postDelayed(it, STORAGE_RETRY_DELAY_MS)
+            }
+            return
+        }
+        waitingForStorage = false
+        segmentSequence += 1
+        val segmentId = UUID.randomUUID().toString()
+        val file = File(directory, "$segmentId.mp4")
+        val output = FileOutputOptions.Builder(file).build()
+        segmentStartedAtMs = System.currentTimeMillis()
+
+        try {
+            activeRecording = capture.output
+                .prepareRecording(appContext, output)
+                .start(mainExecutor) { event ->
+                    if (event !is VideoRecordEvent.Finalize) return@start
+                    activeRecording = null
+                    rolloverTask = null
+                    if (event.hasError()) {
+                        file.delete()
+                        reportError("recording_finalize_error_${event.error}")
+                        if (stopping.get()) ioExecutor.shutdown()
+                        else mainHandler.postDelayed({ startNextSegment() }, RETRY_DELAY_MS)
+                    } else {
+                        finalizeSegment(file)
+                        if (stopping.get()) ioExecutor.shutdown()
+                        else startNextSegment()
+                    }
+                }
+
+            val task = Runnable {
+                if (!stopping.get()) activeRecording?.stop()
+            }
+            rolloverTask = task
+            mainHandler.postDelayed(task, policy.segmentSeconds * 1000L)
+        } catch (error: Exception) {
+            file.delete()
+            reportError("recording_start_failed: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun scheduleStorageChecks() {
+        storageCheckTask?.let(mainHandler::removeCallbacks)
+        val task = object : Runnable {
+            override fun run() {
+                if (stopping.get()) return
+                val directory = File(
+                    appContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appContext.filesDir,
+                    "Aegis"
+                )
+                val available = storageGuard.availableBytes(directory)
+                if (activeRecording != null && storageGuard.shouldStop(available)) {
+                    waitingForStorage = true
+                    reportError("recording_stopped_low_storage available_bytes=$available")
+                    activeRecording?.stop()
+                } else if (activeRecording == null && waitingForStorage && storageGuard.canResume(available)) {
+                    rolloverTask?.let(mainHandler::removeCallbacks)
+                    rolloverTask = null
+                    waitingForStorage = false
+                    startNextSegment()
+                }
+                mainHandler.postDelayed(this, STORAGE_CHECK_INTERVAL_MS)
+            }
+        }
+        storageCheckTask = task
+        mainHandler.postDelayed(task, STORAGE_CHECK_INTERVAL_MS)
+    }
+
+    private fun finalizeSegment(file: File) {
+        // Capture the active segment bounds before the next segment can overwrite the field.
+        val startedAt = segmentStartedAtMs
+        val endedAt = System.currentTimeMillis()
+        val duration = (endedAt - startedAt).coerceAtLeast(0L)
+        ioExecutor.execute {
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                FileInputStream(file).use { input ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
+                    }
+                }
+                val sha256 = digest.digest().joinToString("") { byte ->
+                    (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+                }
+                val videoMimeType = findVideoMimeType(file)
+                if (videoMimeType != "video/avc") {
+                    file.delete()
+                    throw IllegalStateException("unsupported_video_codec:$videoMimeType")
+                }
+                val segment = FinalizedSegment(
+                    file = file,
+                    startedAtEpochMs = startedAt,
+                    endedAtEpochMs = endedAt,
+                    durationMillis = duration,
+                    sizeBytes = file.length(),
+                    sha256 = sha256,
+                    videoMimeType = videoMimeType
+                )
+                // The final active segment must still be indexed when the service is stopping.
+                mainHandler.post { onSegmentFinalized(segment) }
+            } catch (error: Exception) {
+                mainHandler.post {
+                    reportError("segment_hash_failed: ${error.message ?: error.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    private fun findVideoMimeType(file: File): String {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) return mime
+            }
+            throw IllegalStateException("video_track_missing")
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun reportError(message: String) {
+        mainHandler.post {
+            if (!stopping.get()) onError(message)
+        }
+    }
+
+    private companion object {
+        const val BUFFER_SIZE = 64 * 1024
+        const val RETRY_DELAY_MS = 5_000L
+        const val STORAGE_CHECK_INTERVAL_MS = 10_000L
+        const val STORAGE_RETRY_DELAY_MS = 30_000L
+    }
+}
