@@ -1,6 +1,5 @@
 package com.aegis.core.network
 
-import android.content.Context
 import android.os.Build
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -26,8 +25,6 @@ data class DeviceEnrollmentResult(
  * it must never be logged or displayed.
  */
 object NasDeviceEnrollmentClient {
-    private const val IDENTITY_PREFS = "aegis_device_identity"
-    private const val DEVICE_CODE_KEY = "device_code"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
@@ -38,7 +35,6 @@ object NasDeviceEnrollmentClient {
         .build()
 
     suspend fun enroll(
-        context: Context,
         baseUrlInput: String,
         siteIdInput: String,
         enrollmentCodeInput: String,
@@ -78,7 +74,7 @@ object NasDeviceEnrollmentClient {
 
         val payload = JSONObject()
             .put("enrollment_code", enrollmentCode)
-            .put("device_code", deviceCode(context))
+            .put("device_code", UUID.randomUUID().toString())
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", appVersion.ifBlank { "unknown" })
@@ -110,7 +106,7 @@ object NasDeviceEnrollmentClient {
 
             val json = JSONObject(responseBody)
             val deviceId = json.getString("device_id")
-            val responseSiteId = json.getString("site_id")
+            val responseSiteId = json.optString("site_id").takeIf { it.isNotBlank() } ?: siteId
             val deviceToken = json.getString("device_token")
             val expiresAt = json.optString("token_expires_at")
             require(UUID.fromString(deviceId).toString().equals(deviceId, ignoreCase = true)) {
@@ -118,9 +114,6 @@ object NasDeviceEnrollmentClient {
             }
             require(UUID.fromString(responseSiteId).toString().equals(responseSiteId, ignoreCase = true)) {
                 "Edge 返回的 Site ID 格式无效。"
-            }
-            require(responseSiteId.equals(siteId, ignoreCase = true)) {
-                "此注册码属于其他站点，请核对 Site ID。"
             }
             require(deviceToken.length >= 24) { "Edge 返回的设备凭据无效。" }
 
@@ -133,15 +126,4 @@ object NasDeviceEnrollmentClient {
         }
     }
 
-    private fun deviceCode(context: Context): String {
-        val preferences = context.applicationContext.getSharedPreferences(
-            IDENTITY_PREFS,
-            Context.MODE_PRIVATE
-        )
-        preferences.getString(DEVICE_CODE_KEY, null)?.let { return it }
-
-        val generated = UUID.randomUUID().toString()
-        preferences.edit().putString(DEVICE_CODE_KEY, generated).apply()
-        return preferences.getString(DEVICE_CODE_KEY, generated) ?: generated
-    }
 }
