@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
 
                 val config = NasSyncConfig(
                     baseUrl = baseUrl.trim().trimEnd('/'),
-                    siteId = siteId,
+                    siteId = enrollment.siteId,
                     deviceId = enrollment.deviceId,
                     bearerToken = enrollment.deviceToken
                 )
