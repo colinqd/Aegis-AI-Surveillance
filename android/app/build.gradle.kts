@@ -7,6 +7,10 @@ android {
     namespace = "com.aegis.surveillance"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.aegis.surveillance"
         minSdk = 29
