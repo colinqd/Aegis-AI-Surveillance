@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
         siteIdInput = addInput(
             enrollmentSection,
             "Site ID",
-            "输入 NAS 站点 UUID",
+            "例如：test-site-01",
             InputType.TYPE_CLASS_TEXT
         )
         enrollmentCodeInput = addInput(
@@ -175,8 +176,20 @@ class MainActivity : ComponentActivity() {
         return EditText(this).apply {
             this.hint = hint
             this.inputType = inputType
+            isFocusable = true
+            isFocusableInTouchMode = true
+            showSoftInputOnFocus = true
             setSingleLine(true)
+            minHeight = dp(52)
             textSize = 15f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                requestFocus()
+                post {
+                    (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
             parent.addView(this, matchWidth())
         }
     }
