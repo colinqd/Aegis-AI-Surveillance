@@ -82,6 +82,8 @@ class SegmentedVideoRecorder(
                             FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                         )
                     )
+                    // Apply the configured target; otherwise CameraX selects its own default.
+                    .setTargetVideoEncodingBitRate(policy.targetBitrate)
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
                 provider.unbindAll()
