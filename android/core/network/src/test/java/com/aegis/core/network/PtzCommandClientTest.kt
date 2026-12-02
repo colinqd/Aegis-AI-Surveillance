@@ -54,6 +54,21 @@ class PtzCommandClientTest {
         }
     }
 
+    @Test
+    fun mapsEdgeErrorCodesToActionableMessages() {
+        assertTrue(
+            PtzCommandClient.friendlyDetail("ptz_executor_not_configured").contains("绑定")
+        )
+        assertTrue(
+            PtzCommandClient.friendlyDetail("ptz_executor_device_not_found").contains("不存在")
+        )
+        // Unknown codes must surface verbatim rather than being swallowed.
+        assertEquals(
+            "something_new", PtzCommandClient.friendlyDetail("something_new")
+        )
+        assertEquals("", PtzCommandClient.friendlyDetail(""))
+    }
+
     private fun assertRejected(pan: Float, tilt: Float, expectedFragment: String) {
         try {
             PtzCommandClient.validateTarget(pan, tilt)

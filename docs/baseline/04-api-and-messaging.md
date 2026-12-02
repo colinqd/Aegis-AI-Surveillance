@@ -165,9 +165,18 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 |---|---|---|---|
 | GET | /api/v1/admin/sites/{site_id}/ptz | viewer | 列出站点内各设备的执行器模式、角度、状态与上报时间 |
 | POST | /api/v1/admin/sites/{site_id}/ptz/commands | operator | 由控制台下发 MANUAL/HOME/STOP |
+| GET | /api/v1/admin/sites/{site_id}/ptz/executors | viewer | 列出控制器→执行器的绑定 |
+| PUT | /api/v1/admin/sites/{site_id}/ptz/executors/{controller_device_id} | site_admin | 建立或更新绑定 |
+| DELETE | /api/v1/admin/sites/{site_id}/ptz/executors/{controller_device_id} | site_admin | 解除绑定 |
 
-两条路径共用同一个命令创建函数，因此过期与取代语义完全一致；控制台下发的每条命令都会写入
-`site_admin_audit_events`（动作 `ptz_command_issued`，含 command_id、模式与目标角度）。
+两条命令路径共用同一个创建函数，因此过期与取代语义完全一致；控制台下发的每条命令都会写入
+`site_admin_audit_events`（动作 `ptz_command_issued`，含 command_id、模式、目标角度与被选设备）。
+
+**执行器绑定**：Android 控制器与 ESP32 执行器是两台不同设备，各有独立凭据，不能共享身份。
+控制器按自己的设备路径提交目标，Edge 依据 `ptz_executors` 绑定把命令投递给执行器，并在
+`ptz_commands.controller_device_id` 记录发起者。未绑定时返回 `409 ptz_executor_not_configured`，
+而不是静默地把命令投给控制器自己——那会表现为"命令成功但云台不动"。控制台按设备下发时同样
+解析绑定，因此选中手机也能正确驱动其云台。
 
 
 ## 8. MQTT 基线

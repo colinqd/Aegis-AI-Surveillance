@@ -128,3 +128,14 @@ class SitePtzCommandRequest(BaseModel):
             if self.pan_target_deg is None or self.tilt_target_deg is None:
                 raise ValueError("pan_target_deg and tilt_target_deg are required for TRACK and MANUAL")
         return self
+
+
+class PtzExecutorBindingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    executor_device_id: str = Field(min_length=1, max_length=36)
+
+
+class PtzExecutorBinding(BaseModel):
+    controller_device_id: str
+    executor_device_id: str
+    bound_at: datetime | None = None

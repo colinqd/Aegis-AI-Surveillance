@@ -273,6 +273,8 @@ class PtzCommand(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     device_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    # Null when the console issued the command; otherwise the controller device that did.
+    controller_device_id: Mapped[str | None] = mapped_column(String(36))
     mode: Mapped[str] = mapped_column(String(16), nullable=False)
     track_id: Mapped[str | None] = mapped_column(String(128))
     pan_target_deg: Mapped[float | None] = mapped_column(Float)
@@ -297,3 +299,19 @@ class PtzState(Base):
     tilt_deg: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PtzExecutor(Base):
+    """Binds a controller device to the PTZ executor that carries out its targets.
+
+    The Android device computes targets; the ESP32 moves the mount. They are different
+    devices with their own credentials, so a site-level binding is what lets a controller
+    address an executor without either device impersonating the other.
+    """
+
+    __tablename__ = "ptz_executors"
+    controller_device_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    executor_device_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    bound_by: Mapped[str | None] = mapped_column(String(36))
+    bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

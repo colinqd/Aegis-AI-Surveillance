@@ -483,6 +483,45 @@ which could drift from the firmware.
   prove the state machine, not the servo, the supply or the mechanical travel.
 
 
+---
+
+## PTZ executor binding — 2026-12-02
+
+Round 4 left a real defect: both ends built the URL from **their own** device id, so the phone
+could only ever address itself. The ESP32 would have received nothing unless it shared the
+phone's credential, which breaks per-device revocation.
+
+### Implemented
+
+- `ptz_executors` table (migration `0010_ptz_executor_binding`) binds a controller device to the
+  executor that carries out its targets; `ptz_commands.controller_device_id` records who issued
+  a command.
+- A controller posts to its own path; Edge resolves the binding and delivers to the executor.
+  With no binding the request fails with `409 ptz_executor_not_configured` instead of silently
+  addressing the controller — a silent success is the worse failure here.
+- The console resolves the same binding, so selecting the phone still moves its mount.
+- The console device table shows `→ 执行器 …` for bound controllers, and the panel refreshes
+  again ~1.5 s after issuing so the applied state appears.
+- Android maps Edge error codes to actionable Chinese messages (`friendlyDetail`, unit-tested).
+
+### Verified
+
+- 59 backend tests (5 new): unbound controller rejected, controller command delivered to the
+  bound executor and not to the controller, console command to a controller reaching its
+  executor, admin-only binding with audit, and rejection of devices outside the site.
+- 18 Android unit tests (1 new) for the error mapping.
+- On hardware: the phone issued `MANUAL` and the command row carried
+  `device_id = <executor>`, `controller_device_id = <phone>`, status `consumed`; the executor
+  reported `MANUAL pan=120.0 tilt=70.0 applied`.
+- Real-browser acceptance passes all 7 assertions, including the executor round trip through
+  the binding.
+
+### Not verified
+
+- No physical ESP32; the executor role was played by `deploy/nas/ptz-simulator.py`.
+
+
+
 
 
 

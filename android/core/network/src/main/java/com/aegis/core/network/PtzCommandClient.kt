@@ -51,6 +51,21 @@ object PtzCommandClient {
         }
     }
 
+    /**
+     * Turns an Edge error code into an actionable message.
+     *
+     * Kept pure so the mapping is unit-tested; an operator reading "HTTP 409" learns nothing,
+     * while "no executor bound" points straight at the fix.
+     */
+    fun friendlyDetail(detail: String): String = when (detail) {
+        "ptz_executor_not_configured" -> "该设备尚未绑定云台执行器，请先在控制台完成绑定。"
+        "ptz_executor_device_not_found" -> "绑定的云台执行器不存在或不属于本站点。"
+        "ptz_device_scope_mismatch" -> "设备与站点作用域不匹配，请重新注册设备。"
+        "ptz_command_id_conflict" -> "命令 ID 已被其他命令占用，请重试。"
+        "" -> ""
+        else -> detail
+    }
+
     suspend fun issue(
         config: NasSyncConfig,
         mode: PtzMode,
@@ -88,7 +103,8 @@ object PtzCommandClient {
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull().orEmpty()
-                val suffix = if (detail.isBlank()) "" else "：$detail"
+                val friendly = friendlyDetail(detail)
+                val suffix = if (friendly.isBlank()) "" else "：$friendly"
                 throw IllegalStateException("云台命令被拒绝（HTTP ${response.code}）$suffix")
             }
             val json = JSONObject(body)

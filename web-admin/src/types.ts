@@ -11,5 +11,5 @@ export interface RetentionPolicy {event_type:string;severity:string;retention_da
 export interface LegalHold {hold_id:string;segment_id:string;device_id:string;reason:string;placed_by:string;placed_at:string;released_at?:string|null;release_reason?:string|null}
 export interface SiteUser {user_id:string;email:string;display_name:string;role:Role;revoked:boolean;expires_at:string;created_at:string}
 export interface AuditEvent {id:number;actor_user_id:string;actor_role:string;action:string;resource_type:string;resource_id?:string|null;details?:Record<string,unknown>;created_at:string}
-export interface PtzDevice {device_id:string;name:string;platform:string;revoked:boolean;mode?:string|null;pan_deg?:number|null;tilt_deg?:number|null;status?:string|null;command_id?:string|null;reported_at?:string|null}
+export interface PtzDevice {device_id:string;name:string;platform:string;revoked:boolean;bound_executor_device_id?:string|null;mode?:string|null;pan_deg?:number|null;tilt_deg?:number|null;status?:string|null;command_id?:string|null;reported_at?:string|null}
 export interface PtzList {site_id:string;devices:PtzDevice[]}

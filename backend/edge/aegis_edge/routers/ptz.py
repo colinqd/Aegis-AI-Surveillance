@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aegis_edge.db import get_db
-from aegis_edge.models import Device, PtzCommand, PtzState
+from aegis_edge.models import Device, PtzCommand, PtzExecutor, PtzState
 from aegis_edge.schemas import (
     PtzCommandDelivery,
     PtzCommandRequest,
@@ -44,8 +44,26 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def resolve_executor(db: Session, site_id: str, controller_device_id: str) -> str:
+    """Returns the executor device bound to this controller.
+
+    The controller posts targets addressed to itself, but the command must be delivered to
+    the executor that carries it out. Without a binding the request fails loudly instead of
+    silently addressing the controller, which would look like a working command that never
+    moves anything.
+    """
+    binding = db.get(PtzExecutor, controller_device_id)
+    if binding is None or binding.site_id != site_id:
+        raise HTTPException(status_code=409, detail="ptz_executor_not_configured")
+    return binding.executor_device_id
+
+
 def create_command(
-    db: Session, site_id: str, device_id: str, payload: PtzCommandRequest
+    db: Session,
+    site_id: str,
+    device_id: str,
+    payload: PtzCommandRequest,
+    controller_device_id: str | None = None,
 ) -> tuple[PtzCommand, bool]:
     """Stores a command and supersedes the device's pending one.
 
@@ -75,6 +93,7 @@ def create_command(
         id=payload.command_id,
         site_id=site_id,
         device_id=device_id,
+        controller_device_id=controller_device_id,
         mode=payload.mode,
         track_id=payload.track_id,
         pan_target_deg=payload.pan_target_deg,
@@ -100,7 +119,11 @@ def issue_command(
 ):
     _require_device_scope(site_id, device_id, device)
 
-    issued, duplicate = create_command(db, site_id, device_id, payload)
+    # The controller addresses itself; Edge delivers to the bound executor.
+    executor_device_id = resolve_executor(db, site_id, device_id)
+    issued, duplicate = create_command(
+        db, site_id, executor_device_id, payload, controller_device_id=device_id
+    )
     if duplicate:
         # A retried command is accepted but did not create anything new.
         response.status_code = 200

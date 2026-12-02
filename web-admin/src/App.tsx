@@ -147,12 +147,14 @@ function PtzPanel({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;o
  const current=devices.some(d=>d.device_id===selected)?selected:(devices[0]?.device_id??"");
  async function send(mode:string,extra?:Record<string,number>){
   if(!current){fail(new Error("没有可用设备。"));return;}
-  try{await api.post(api.site("/ptz/commands"),{device_id:current,mode,valid_for_ms:800,...extra});ok("云台命令已下发，等待执行器回报。");data.reload();}catch(e){fail(e);}
+  try{await api.post(api.site("/ptz/commands"),{device_id:current,mode,valid_for_ms:800,...extra});ok("云台命令已下发，等待执行器回报。");data.reload();
+      // The executor reports asynchronously, so refresh again once it has had time to apply.
+      window.setTimeout(()=>data.reload(),1500);}catch(e){fail(e);}
  }
  return <section>
   <div className="section-head"><div><h2>云台控制</h2><p>显示执行器回报的实际角度；命令即时下发且受 TTL 约束</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
   <div className="panel"><h3>执行器状态</h3><div className="table-wrap"><table><thead><tr><th>设备</th><th>模式</th><th>Pan</th><th>Tilt</th><th>状态</th><th>上报时间</th></tr></thead><tbody>
-   {devices.map(d=><tr key={d.device_id}><td>{d.name}<small>{d.device_id.slice(0,8)}…</small></td><td>{d.mode??"—"}</td><td>{d.pan_deg==null?"—":d.pan_deg.toFixed(1)}</td><td>{d.tilt_deg==null?"—":d.tilt_deg.toFixed(1)}</td><td>{d.status??"—"}</td><td>{dt(d.reported_at)}</td></tr>)}
+   {devices.map(d=><tr key={d.device_id}><td>{d.name}<small>{d.device_id.slice(0,8)}…</small>{d.bound_executor_device_id&&<small className="muted">→ 执行器 {d.bound_executor_device_id.slice(0,8)}…</small>}</td><td>{d.mode??"—"}</td><td>{d.pan_deg==null?"—":d.pan_deg.toFixed(1)}</td><td>{d.tilt_deg==null?"—":d.tilt_deg.toFixed(1)}</td><td>{d.status??"—"}</td><td>{dt(d.reported_at)}</td></tr>)}
   </tbody></table><Empty loading={data.loading} empty={!data.loading&&!devices.length}/></div></div>
   <div className="panel"><h3>手动控制</h3>
    {canCommandPtz(role)?

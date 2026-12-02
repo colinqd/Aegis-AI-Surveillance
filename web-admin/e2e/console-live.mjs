@@ -73,20 +73,21 @@ try {
   await page.getByRole("button", { name: "应用角度" }).click();
   await page.getByText("云台命令已下发").first().waitFor({ timeout: 10000 });
 
-  // The executor polls Edge; wait until its reported state reflects the new target.
-  await page.waitForFunction(
-    () => {
-      const row = Array.from(document.querySelectorAll("tr")).find((r) =>
-        r.innerText.includes("ptz-executor-sim")
-      );
-      return !!row && row.innerText.includes("MANUAL") && row.innerText.includes("120.0");
-    },
-    undefined,
-    { timeout: 30000 }
-  );
-  const executorRow = page.locator("tr", { hasText: "ptz-executor-sim" }).first();
-  const executorText = (await executorRow.innerText()).replace(/\s+/g, " ").trim();
-  check("console command reached the executor", executorText.includes("MANUAL") && executorText.includes("120.0"), `row "${executorText}"`);
+  // The executor polls Edge, so poll the UI until its reported state reflects the target.
+  let reached = false;
+  let executorText = "";
+  for (let attempt = 0; attempt < 20 && !reached; attempt += 1) {
+    await page.waitForTimeout(700);
+    const row = page.locator("tr", { hasText: "ptz-executor-sim" }).first();
+    if ((await row.count()) === 0) continue;
+    executorText = (await row.innerText()).replace(/\s+/g, " ").trim();
+    if (executorText.includes("MANUAL") && executorText.includes("120.0")) {
+      reached = true;
+    } else {
+      await page.getByRole("button", { name: "刷新" }).first().click();
+    }
+  }
+  check("console command reached the executor", reached, `row "${executorText}"`);
 
   console.log("");
   if (failures.length === 0) {
