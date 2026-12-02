@@ -109,3 +109,22 @@ class PtzStateResponse(BaseModel):
     tilt_deg: float | None = None
     status: str
     reported_at: datetime
+
+
+class SitePtzCommandRequest(BaseModel):
+    """A PTZ command issued from the site console rather than the device controller."""
+
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=36)
+    command_id: str | None = Field(default=None, min_length=1, max_length=64)
+    mode: Literal["TRACK", "MANUAL", "HOME", "STOP"]
+    pan_target_deg: float | None = Field(default=None, ge=8, le=172)
+    tilt_target_deg: float | None = Field(default=None, ge=35, le=145)
+    valid_for_ms: int = Field(default=800, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def _angles_required_for_tracking_modes(self) -> "SitePtzCommandRequest":
+        if self.mode in ("TRACK", "MANUAL"):
+            if self.pan_target_deg is None or self.tilt_target_deg is None:
+                raise ValueError("pan_target_deg and tilt_target_deg are required for TRACK and MANUAL")
+        return self

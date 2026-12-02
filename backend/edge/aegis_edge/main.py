@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from aegis_edge.routers import admin, devices, events, ptz, recordings, storage
+from aegis_edge.routers import admin, admin_ptz, devices, events, ptz, recordings, storage
 
 app = FastAPI(title="Aegis Edge API", version="0.2.0")
 app.include_router(devices.router)
@@ -8,6 +8,7 @@ app.include_router(recordings.router)
 app.include_router(recordings.event_recording_router)
 app.include_router(storage.router)
 app.include_router(admin.router)
+app.include_router(admin_ptz.router)
 app.include_router(ptz.router)
 
 

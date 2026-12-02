@@ -157,6 +157,18 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 
 当前 MQTT 传输尚未实现，本通道为 HTTPS 轮询；PTZ Topic 定义保留用于未来迁移。
 
+### 7.5.1 控制台侧接口
+
+站点控制台使用站点用户身份，不能直接调用设备侧端点，因此提供同一通道的管理视图：
+
+| 方法 | 路径 | 最低角色 | 作用 |
+|---|---|---|---|
+| GET | /api/v1/admin/sites/{site_id}/ptz | viewer | 列出站点内各设备的执行器模式、角度、状态与上报时间 |
+| POST | /api/v1/admin/sites/{site_id}/ptz/commands | operator | 由控制台下发 MANUAL/HOME/STOP |
+
+两条路径共用同一个命令创建函数，因此过期与取代语义完全一致；控制台下发的每条命令都会写入
+`site_admin_audit_events`（动作 `ptz_command_issued`，含 command_id、模式与目标角度）。
+
 
 ## 8. MQTT 基线
 当前 Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic helper 当前定义：

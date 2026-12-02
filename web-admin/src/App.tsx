@@ -1,11 +1,11 @@
 import {useEffect,useMemo,useState} from "react";
 import type {FormEvent} from "react";
 import {apiClient,ApiError,Session} from "./api";
-import {canManageSite,canPlaceLegalHold} from "./permissions";
+import {canCommandPtz,canManageSite,canPlaceLegalHold} from "./permissions";
 import {capacityTrendCoordinates,capacityTrendPoints} from "./capacityChart";
-import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent} from "./types";
-type Page="overview"|"events"|"recordings"|"retention"|"holds"|"admin";
-const labels:Record<Page,string>={overview:"总览",events:"事件时间线",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
+import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList} from "./types";
+type Page="overview"|"events"|"ptz"|"recordings"|"retention"|"holds"|"admin";
+const labels:Record<Page,string>={overview:"总览",events:"事件时间线",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
 const admin=canManageSite, writer=canPlaceLegalHold;
 const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB":n>=1024**3?(n/1024**3).toFixed(2)+" GB":(n/1024**2).toFixed(1)+" MB";
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
@@ -38,6 +38,7 @@ function App(){
  {err&&<div className="alert error">{err}<button onClick={()=>setErr("")}>关闭</button></div>}{notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>关闭</button></div>}
  {page==="overview"&&<Overview api={api} fail={fail}/>}
  {page==="events"&&<EventsTimeline api={api}/>}
+ {page==="ptz"&&<PtzPanel api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="recordings"&&<Recordings api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="retention"&&<Retention api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="holds"&&<Holds api={api} role={session.role} fail={fail} ok={ok}/>}
@@ -138,5 +139,33 @@ function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>
  <div className="panel"><h3>创建站点用户</h3><form className="form-row" onSubmit={create}><label>Email<input type="email" value={email} onChange={e=>E(e.target.value)} required/></label><label>显示名称<input value={name} onChange={e=>N(e.target.value)} required/></label><label>角色<select value={newRole} onChange={e=>R(e.target.value as Role)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="site_admin">Site Admin</option></select></label><label>有效期（天）<input type="number" min="1" max="365" value={ttl} onChange={e=>T(e.target.value)} required/></label><button className="primary">创建用户</button></form></div>
  <div className="panel"><h3>站点用户</h3><div className="table-wrap"><table><thead><tr><th>用户</th><th>角色</th><th>状态</th><th>到期时间</th><th>操作</th></tr></thead><tbody>{users.data?.users.map(u=><tr key={u.user_id}><td>{u.display_name}<small>{u.email}</small></td><td>{u.role}</td><td>{u.revoked?"已撤销":"有效"}</td><td>{dt(u.expires_at)}</td><td>{!u.revoked?<button className="link" onClick={()=>void revoke(u.user_id)}>撤销</button>:"—"}</td></tr>)}</tbody></table><Empty loading={users.loading} empty={!users.loading&&!users.data?.users.length}/></div></div>
  <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.data?.audit_events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.data?.audit_events.length}/></div></div></section>;
+}
+function PtzPanel({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
+ const data=useFetch(()=>api.get<PtzList>(api.site("/ptz")),[api]);
+ const [selected,S]=useState(""),[pan,P]=useState("90"),[tilt,T]=useState("90");
+ const devices=data.data?.devices??[];
+ const current=devices.some(d=>d.device_id===selected)?selected:(devices[0]?.device_id??"");
+ async function send(mode:string,extra?:Record<string,number>){
+  if(!current){fail(new Error("没有可用设备。"));return;}
+  try{await api.post(api.site("/ptz/commands"),{device_id:current,mode,valid_for_ms:800,...extra});ok("云台命令已下发，等待执行器回报。");data.reload();}catch(e){fail(e);}
+ }
+ return <section>
+  <div className="section-head"><div><h2>云台控制</h2><p>显示执行器回报的实际角度；命令即时下发且受 TTL 约束</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  <div className="panel"><h3>执行器状态</h3><div className="table-wrap"><table><thead><tr><th>设备</th><th>模式</th><th>Pan</th><th>Tilt</th><th>状态</th><th>上报时间</th></tr></thead><tbody>
+   {devices.map(d=><tr key={d.device_id}><td>{d.name}<small>{d.device_id.slice(0,8)}…</small></td><td>{d.mode??"—"}</td><td>{d.pan_deg==null?"—":d.pan_deg.toFixed(1)}</td><td>{d.tilt_deg==null?"—":d.tilt_deg.toFixed(1)}</td><td>{d.status??"—"}</td><td>{dt(d.reported_at)}</td></tr>)}
+  </tbody></table><Empty loading={data.loading} empty={!data.loading&&!devices.length}/></div></div>
+  <div className="panel"><h3>手动控制</h3>
+   {canCommandPtz(role)?
+    <form className="form-row" onSubmit={e=>{e.preventDefault();void send("MANUAL",{pan_target_deg:Number(pan),tilt_target_deg:Number(tilt)});}}>
+     <label>设备<select value={current} onChange={e=>S(e.target.value)}>{devices.map(d=><option key={d.device_id} value={d.device_id}>{d.name}</option>)}</select></label>
+     <label>Pan 角度<input type="number" min="8" max="172" step="0.5" value={pan} onChange={e=>P(e.target.value)} required/></label>
+     <label>Tilt 角度<input type="number" min="35" max="145" step="0.5" value={tilt} onChange={e=>T(e.target.value)} required/></label>
+     <button className="primary">应用角度</button>
+     <button type="button" className="secondary" onClick={()=>void send("HOME")}>回 Home</button>
+     <button type="button" className="secondary" onClick={()=>void send("STOP")}>停止</button>
+    </form>
+   :<p className="muted">只有 Operator 或 Site Admin 可以下发云台命令。</p>}
+  </div>
+ </section>;
 }
 export default App;

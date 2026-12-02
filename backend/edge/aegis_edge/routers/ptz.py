@@ -44,26 +44,20 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-@router.post("/commands", response_model=PtzCommandResponse, status_code=201)
-def issue_command(
-    site_id: str,
-    device_id: str,
-    payload: PtzCommandRequest,
-    response: Response,
-    device: Device = Depends(authenticate_device),
-    db: Session = Depends(get_db),
-):
-    _require_device_scope(site_id, device_id, device)
+def create_command(
+    db: Session, site_id: str, device_id: str, payload: PtzCommandRequest
+) -> tuple[PtzCommand, bool]:
+    """Stores a command and supersedes the device's pending one.
 
+    Returns ``(command, duplicate)``. Shared by the device endpoint (the Android controller)
+    and the site administration endpoint (the console), so the two callers cannot diverge on
+    expiry or supersession behaviour.
+    """
     existing = db.get(PtzCommand, payload.command_id)
     if existing is not None:
         if existing.device_id != device_id or existing.site_id != site_id:
             raise HTTPException(status_code=409, detail="ptz_command_id_conflict")
-        # A retried command is accepted but did not create anything new.
-        response.status_code = 200
-        return PtzCommandResponse(
-            command_id=existing.id, accepted=True, duplicate=True, expires_at=existing.expires_at
-        )
+        return existing, True
 
     now = datetime.now(timezone.utc)
     # Only the newest command may execute. An older pending command is superseded rather
@@ -92,8 +86,26 @@ def issue_command(
     )
     db.add(issued)
     db.commit()
+    return issued, False
+
+
+@router.post("/commands", response_model=PtzCommandResponse, status_code=201)
+def issue_command(
+    site_id: str,
+    device_id: str,
+    payload: PtzCommandRequest,
+    response: Response,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    _require_device_scope(site_id, device_id, device)
+
+    issued, duplicate = create_command(db, site_id, device_id, payload)
+    if duplicate:
+        # A retried command is accepted but did not create anything new.
+        response.status_code = 200
     return PtzCommandResponse(
-        command_id=issued.id, accepted=True, duplicate=False, expires_at=issued.expires_at
+        command_id=issued.id, accepted=True, duplicate=duplicate, expires_at=issued.expires_at
     )
 
 

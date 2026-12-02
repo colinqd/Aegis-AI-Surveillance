@@ -63,6 +63,31 @@ try {
   const severity = (await page.locator(".severity").first().innerText()).trim().toLowerCase();
   check("event severity is rendered", ["info", "low", "medium", "high", "critical"].includes(severity), `got "${severity}"`);
 
+  // --- PTZ console: issuing a command must reach the executor ---------------------
+  await page.getByRole("button", { name: "云台控制" }).click();
+  await page.getByRole("heading", { name: "云台控制", level: 2 }).waitFor({ timeout: 20000 });
+  await page.getByText("ptz-executor-sim").first().waitFor({ timeout: 20000 });
+
+  await page.getByLabel("Pan 角度").fill("120");
+  await page.getByLabel("Tilt 角度").fill("70");
+  await page.getByRole("button", { name: "应用角度" }).click();
+  await page.getByText("云台命令已下发").first().waitFor({ timeout: 10000 });
+
+  // The executor polls Edge; wait until its reported state reflects the new target.
+  await page.waitForFunction(
+    () => {
+      const row = Array.from(document.querySelectorAll("tr")).find((r) =>
+        r.innerText.includes("ptz-executor-sim")
+      );
+      return !!row && row.innerText.includes("MANUAL") && row.innerText.includes("120.0");
+    },
+    undefined,
+    { timeout: 30000 }
+  );
+  const executorRow = page.locator("tr", { hasText: "ptz-executor-sim" }).first();
+  const executorText = (await executorRow.innerText()).replace(/\s+/g, " ").trim();
+  check("console command reached the executor", executorText.includes("MANUAL") && executorText.includes("120.0"), `row "${executorText}"`);
+
   console.log("");
   if (failures.length === 0) {
     console.log("RESULT: PASS - console renders live Edge data.");

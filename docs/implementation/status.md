@@ -394,4 +394,32 @@ only ever show an empty event timeline. This change closes that gap.
   bytes, RAM 15.9 %, flash 84.2 %.
 
 
+---
+
+## Console PTZ panel — 2026-12-02
+
+The console authenticated as a site user, while the PTZ endpoints authenticated as a device,
+so an operator could not see or move the mount from the console.
+
+### Implemented
+
+- **Site-administration PTZ routes** (`routers/admin_ptz.py`):
+  - `GET /api/v1/admin/sites/{site_id}/ptz` (viewer) lists each device's executor mode,
+    angles, status and report time.
+  - `POST /api/v1/admin/sites/{site_id}/ptz/commands` (operator) issues MANUAL/HOME/STOP.
+  - Both share the device-side `create_command`, so expiry and supersession behave identically,
+    and every console-issued command is written to `site_admin_audit_events`.
+- **Console panel** (`云台控制`): executor state table plus manual pan/tilt, Home and Stop
+  controls, gated on the operator or site-admin role.
+
+### Verified
+
+- 5 new backend tests (53 total): viewer read-only, operator command reaching the device
+  channel, executor state visible to the console, console-side validation, cross-site rejection.
+- Real-browser acceptance against the live stack: issuing `MANUAL 120/70` from the console was
+  consumed by the executor and the table updated to `MANUAL 120.0 70.0 applied`; the audit log
+  recorded `ptz_command_issued` with the actor role, mode and targets.
+
+
+
 
