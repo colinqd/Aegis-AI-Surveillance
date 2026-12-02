@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only overlay.
+
+  The monitoring service is not exported in release builds. Debug builds export it solely so
+  `adb shell am startservice` can inject a synthetic motion reading
+  (ACTION_DEBUG_INJECT_MOTION) and exercise the tracking wiring on a bench with a static scene.
+  The release manifest keeps android:exported="false".
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service
+            android:name=".CameraMonitorService"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

@@ -521,6 +521,49 @@ phone's credential, which breaks per-device revocation.
 - No physical ESP32; the executor role was played by `deploy/nas/ptz-simulator.py`.
 
 
+---
+
+## Android automatic tracking — 2026-12-02
+
+The app could send PTZ targets but nothing produced them, so `TRACK` was never used and the
+mount only moved when an operator dragged a slider.
+
+### Implemented
+
+- `MotionAnalyzer.analyzeRegion` now returns a `MotionReading`: the existing score plus the
+  motion-weighted centroid, normalised to 0..1 with (0.5, 0.5) at the frame centre. `analyze`
+  delegates to it, so existing callers and tests are unchanged.
+- `TrackingController` is pure arithmetic: a deadband so a jittery centroid does not make the
+  mount hunt, a per-update step cap so a bad centroid cannot command a jump, and hard clamping
+  to the calibrated travel range. Direction is configurable (`invertPan`/`invertTilt`) because
+  servo orientation differs per build.
+- `CameraMonitorService` steers toward the motion centroid, at most every 350 ms with a 700 ms
+  TTL. The current angle is dead-reckoned from the last command issued, because the phone
+  cannot read the executor's state; short repeated commands let it converge.
+- The tracking toggle is **off by default**; an automatically moving mount is a physical action.
+- A **debug-only** hook (`ACTION_DEBUG_INJECT_MOTION`) injects a synthetic motion reading so the
+  wiring can be exercised on a bench with a static scene. It is guarded by `BuildConfig.DEBUG`
+  and the service is exported only by `src/debug/AndroidManifest.xml`; the release merged
+  manifest keeps `android:exported="false"`.
+
+### Verified
+
+- 9 new unit tests (27 recording-module tests total) cover centring, deadband, direction,
+  per-update cap, travel clamping, the no-op at a limit, and sign inversion.
+- On hardware, three injected readings with the centroid at the right edge produced
+  `TRACK pan=98`, `106`, `114` — each step exactly the 8° cap — and the executor reported
+  `TRACK pan_deg=114 applied`. The first injection also recorded a `motion_detected` event.
+- The release merged manifest was inspected: the service stays unexported.
+
+### Limits
+
+- This follows "something moved here", not an identified object. Replacing the centroid with a
+  detector means feeding the same `TrackingController`, not rewriting it.
+- A static scene produces no motion, so the live camera path itself was not observed to trigger
+  tracking; the runtime evidence above came from the debug hook.
+
+
+
 
 
 

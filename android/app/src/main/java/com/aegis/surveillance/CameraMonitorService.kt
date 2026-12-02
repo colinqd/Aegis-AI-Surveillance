@@ -18,12 +18,17 @@ import androidx.lifecycle.LifecycleService
 import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.database.LocalEvent
 import com.aegis.core.recording.FinalizedSegment
+import com.aegis.core.recording.MotionReading
+import com.aegis.core.recording.TrackingController
 import com.aegis.core.recording.RecordingSegmentStore
 import com.aegis.core.recording.SegmentedVideoRecorder
 import com.aegis.core.recording.RecordingRetentionScheduler
 import com.aegis.core.network.AegisRuntimeStatus
 import com.aegis.core.network.DeviceSyncScheduler
 import com.aegis.core.network.NasSyncScheduler
+import com.aegis.core.network.NasSyncConfigStore
+import com.aegis.core.network.PtzCommandClient
+import com.aegis.core.network.PtzMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +41,11 @@ class CameraMonitorService : LifecycleService() {
     private lateinit var recordingStore: RecordingSegmentStore
     private var segmentedRecorder: SegmentedVideoRecorder? = null
     private var lastMotionEventAtMs = 0L
+    private val trackingController = TrackingController()
+    private var lastTrackingSendAtMs = 0L
+    // Dead-reckoned: the phone cannot read the executor's state, so it tracks what it asked for.
+    private var trackedPanDeg = 90f
+    private var trackedTiltDeg = 90f
 
     override fun onCreate() {
         super.onCreate()
@@ -83,6 +93,19 @@ class CameraMonitorService : LifecycleService() {
             }
         }
 
+        if (BuildConfig.DEBUG && intent?.action == ACTION_DEBUG_INJECT_MOTION) {
+            // Testability hook: a static bench scene produces no motion, so the tracking wiring
+            // could never be exercised on a real device. Debug builds only; release builds and
+            // the shipped manifest never expose it.
+            onMotionDetected(
+                MotionReading(
+                    score = intent.getFloatExtra(EXTRA_DEBUG_SCORE, 0.5f).toDouble(),
+                    centroidX = intent.getFloatExtra(EXTRA_DEBUG_CENTROID_X, 0.5f).toDouble(),
+                    centroidY = intent.getFloatExtra(EXTRA_DEBUG_CENTROID_Y, 0.5f).toDouble()
+                )
+            )
+        }
+
         if (segmentedRecorder == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -95,7 +118,7 @@ class CameraMonitorService : LifecycleService() {
                 lifecycleOwner = this,
                 onSegmentFinalized = ::onSegmentFinalized,
                 onError = ::onRecorderError,
-                onMotionDetected = ::onMotionDetected
+                onMotionReading = ::onMotionDetected
             ).also { it.start() }
             AegisRuntimeStatus.cameraActive = true
             AegisRuntimeStatus.recordingActive = true
@@ -138,11 +161,14 @@ class CameraMonitorService : LifecycleService() {
      * A cooldown keeps one continuous movement from producing a stream of events, and the
      * event window pins the surrounding recording so the evidence is retained.
      */
-    private fun onMotionDetected(score: Double) {
+    private fun onMotionDetected(reading: MotionReading) {
+        trackMotion(reading)
+
         val now = System.currentTimeMillis()
         if (now - lastMotionEventAtMs < MOTION_EVENT_COOLDOWN_MS) return
         lastMotionEventAtMs = now
 
+        val score = reading.score
         val eventId = UUID.randomUUID().toString()
         val severity = if (score >= MOTION_MEDIUM_SCORE) "medium" else "low"
         val metadata = JSONObject().apply {
@@ -181,6 +207,39 @@ class CameraMonitorService : LifecycleService() {
         }
     }
 
+    /**
+     * Steers the mount toward where the frame changed.
+     *
+     * The controller works from the motion centroid, not an object identity, so this follows
+     * "something is moving here" rather than "this is the same person". Replacing the source
+     * with a detector later means feeding the same [TrackingController], not rewriting it.
+     *
+     * The current angle is dead-reckoned from the last command issued, because the phone
+     * cannot read the executor's state; repeated short-TTL commands let it converge.
+     */
+    private fun trackMotion(reading: MotionReading) {
+        if (!PtzTrackingPreference.isEnabled(applicationContext)) return
+        val now = System.currentTimeMillis()
+        if (now - lastTrackingSendAtMs < TRACKING_SEND_INTERVAL_MS) return
+        val config = NasSyncConfigStore.load(applicationContext) ?: return
+        val target = trackingController.nextTarget(reading, trackedPanDeg, trackedTiltDeg) ?: return
+
+        lastTrackingSendAtMs = now
+        trackedPanDeg = target.panDeg
+        trackedTiltDeg = target.tiltDeg
+        serviceScope.launch {
+            runCatching {
+                PtzCommandClient.issue(
+                    config = config,
+                    mode = PtzMode.TRACK,
+                    panDegrees = target.panDeg,
+                    tiltDegrees = target.tiltDeg,
+                    validForMs = TRACKING_VALID_FOR_MS
+                )
+            }.onFailure { Log.w(TAG, "tracking_command_failed pan=${target.panDeg} tilt=${target.tiltDeg}", it) }
+        }
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -194,6 +253,11 @@ class CameraMonitorService : LifecycleService() {
         const val ACTION_MARK_EVENT = "com.aegis.surveillance.action.MARK_RECORDING_EVENT"
         const val EXTRA_EVENT_ID = "event_id"
         const val EXTRA_EVENT_AT_EPOCH_MS = "event_at_epoch_ms"
+        /** Debug-only: injects a synthetic motion reading to exercise the tracking wiring. */
+        const val ACTION_DEBUG_INJECT_MOTION = "com.aegis.surveillance.action.DEBUG_INJECT_MOTION"
+        const val EXTRA_DEBUG_CENTROID_X = "debug_centroid_x"
+        const val EXTRA_DEBUG_CENTROID_Y = "debug_centroid_y"
+        const val EXTRA_DEBUG_SCORE = "debug_score"
 
         private const val CHANNEL_ID = "aegis_monitoring"
         private const val NOTIFICATION_ID = 1001
@@ -205,6 +269,10 @@ class CameraMonitorService : LifecycleService() {
         private const val MOTION_MEDIUM_SCORE = 0.18
         private const val MOTION_MODEL_ID = "camera-frame-difference"
         private const val MOTION_MODEL_VERSION = "v1"
+        // Tracking updates are frequent but short-lived: the executor drops a target after the
+        // TTL, so a controller that stops sending also stops the mount.
+        private const val TRACKING_SEND_INTERVAL_MS = 350L
+        private const val TRACKING_VALID_FOR_MS = 700
         private const val TAG = "AegisCameraService"
     }
 }

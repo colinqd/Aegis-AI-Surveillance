@@ -51,7 +51,7 @@ class SegmentedVideoRecorder(
     private val onSegmentFinalized: (FinalizedSegment) -> Unit,
     private val onError: (String) -> Unit,
     /** Receives a normalised motion score when the analysis stream sees visible change. */
-    private val onMotionDetected: ((Double) -> Unit)? = null
+    private val onMotionReading: ((MotionReading) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -95,7 +95,7 @@ class SegmentedVideoRecorder(
                 val capture = VideoCapture.withOutput(recorder)
                 // The analysis stream is only bound when a consumer wants motion signals.
                 // KEEP_ONLY_LATEST keeps detection at the newest frame instead of queueing.
-                val analysis = if (onMotionDetected != null) {
+                val analysis = if (onMotionReading != null) {
                     ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
@@ -148,11 +148,11 @@ class SegmentedVideoRecorder(
             val buffer = plane.buffer
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
-            val score = motionAnalyzer.analyze(
+            val reading = motionAnalyzer.analyzeRegion(
                 bytes, image.width, image.height, plane.rowStride, plane.pixelStride
             )
-            if (score != null && score >= MotionAnalyzer.MOTION_THRESHOLD) {
-                mainHandler.post { onMotionDetected?.invoke(score) }
+            if (reading != null && reading.score >= MotionAnalyzer.MOTION_THRESHOLD) {
+                mainHandler.post { onMotionReading?.invoke(reading) }
             }
         } catch (error: Exception) {
             // Deliberately ignored; see the method contract.

@@ -203,6 +203,20 @@ class MainActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         configuredSection.addView(ptzRow, matchWidth())
 
+        // Opt-in: an automatically moving mount is a physical action.
+        configuredSection.addView(android.widget.CheckBox(this).apply {
+            text = "自动跟随运动区域（TRACK）"
+            isChecked = PtzTrackingPreference.isEnabled(applicationContext)
+            setOnCheckedChangeListener { _, checked ->
+                PtzTrackingPreference.setEnabled(applicationContext, checked)
+                ptzStatusView.text = if (checked) {
+                    "自动跟随已开启：检测到运动时会转向。请确认云台行程已校准。"
+                } else {
+                    "自动跟随已关闭。"
+                }
+            }
+        }, matchWidth())
+
         page.addView(configuredSection, matchWidth())
 
         val scroll = ScrollView(this)
