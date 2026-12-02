@@ -206,3 +206,37 @@ The console is a functional API-backed first release, not a production SSO porta
 - Dependency audit passed against committed lockfile; artifact `15336983617` contains the lockfile/report. Runner diagnostics passed on hosted Ubuntu 22.04. Android CI assembled Debug APK, generated SHA-256 manifest and uploaded artifact `15336824754` (`aegis-android-debug-apk`, about 11.3 MB, 7-day retention).
 - **Not yet a live site acceptance:** no real NAS host/DNS/ACME or internal CA, staging credentials/site IDs, PostgreSQL NAS volume, recording-media snapshot restore, live RBAC execution, or physical Android device was available to this CI run. The Android foreground service is not yet wired end-to-end to CameraX segmented recording and NAS sync; 24-hour monitoring/soak is therefore not claimed. Operator must follow `docs/deployment/init-025-staging-acceptance.md` and `android/docs/INIT-025-physical-device-soak.md` before production promotion.
 - PR #1 remains Open/Draft and unmerged.
+
+
+---
+
+## Current branch status addendum — 2026-12-02
+
+This dated addendum supersedes earlier checklist statements in this historical status log where they conflict with the current branch. See [Project Design Baseline V1.0](../baseline/README.md) for the complete target architecture and acceptance gates.
+
+### Current GitHub snapshot
+- Reviewed branch: feat/android-nas-device-enrollment.
+- Reviewed branch head at baseline creation: 9580b1915323d2e2a7a0ca56c2eab538dcaa75af.
+- PR #2 targets feat/init-011-014-edge-api and remains open/unmerged.
+- Android CI run 46784423864 passed and produced Debug APK artifact 15557254378.
+- Edge API CI run 46784423797 passed.
+- These CI runs validate their configured jobs only; they do not establish live NAS or physical Android acceptance.
+
+### Device enrollment and upload implementation state
+- The current branch contains the Android enrollment UI/client and Edge enrollment endpoint.
+- The current branch accepts the documented safe short Site ID format for staging.
+- The current branch contains the durable Android NAS upload queue/Worker and Edge streaming MP4 ingestion/index path.
+- A local Caddy Root CA is present only in Android Debug resource overlays; it must not be included in Release artifacts.
+- The latest Debug APK was assembled successfully, but installation and device registration with that exact artifact still require physical-device confirmation.
+- Until registration and NAS upload acceptance pass, do not report any pre-existing WAITING_CONFIG recordings as uploaded or synchronized.
+
+### Explicitly not production-accepted
+- Android 24/7 continuous operation and OEM-specific lifecycle behavior;
+- end-to-end historical recording upload and interruption recovery on the target phone/NAS;
+- AI model loading, people/animal/face/fall accuracy and privacy governance;
+- WebRTC live preview, TURN fallback and two-way audio;
+- ESP32 MQTT transport and physical dual-servo qualification;
+- complete Central management implementation;
+- live NAS deployment, operational monitoring and independent database/media restore drills.
+
+For current release sequencing, use [08 — Roadmap and Acceptance](../baseline/08-roadmap-and-acceptance.md).
