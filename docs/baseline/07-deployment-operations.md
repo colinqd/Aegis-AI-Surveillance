@@ -111,7 +111,7 @@ Edge 关键配置变量：
 至少采集：
 - Android：last_seen、相机/AI/录像/PTZ 状态、电量、温度、设备可用空间；
 - 上传：各状态任务数量、待上传字节、队列最大年龄、重试数和失败数；
-- Edge：API 请求量/延迟/错误率、DB 连接、Outbox pending/dead、Broker 投递延迟；
+- Edge 目标指标：API 请求量/延迟/错误率、DB 连接、Outbox pending/dead、Broker 投递延迟。注意：当前 Worker 未部署，因此 Outbox pending/dead 运行告警尚不存在，必须随 Worker 服务一并实现；
 - NAS：总量/剩余、站点配额、预留、上传拒绝、完整性异常和 Trash 数量；
 - Viewer：会话并发、WebRTC 建连成功率、ICE 失败、RTT、丢包和 TURN 流量；
 - PTZ：命令接受/拒绝、超时、目标丢失、Home 返回和硬件故障。
