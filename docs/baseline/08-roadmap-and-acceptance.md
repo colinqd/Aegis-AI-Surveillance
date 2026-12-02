@@ -84,9 +84,23 @@ Exit criteria：
 
 目标：确认目标机型在真实供电、热环境和 OEM 省电策略下持续运行。
 
-任务：30 分钟前台服务/相机 Smoke；2 小时分段录像；Room 索引和上传任务一致性；断网及进程重启；存储不足停止/恢复；全部通过后进行 24 小时 Soak。
+**Phase B Gate 0 — 设备身份与凭证生命周期（必须在可重复的现场 Soak/换机测试前关闭）**
 
-Exit criteria：没有无法解释的录像缺口；每段均有索引和上传任务；热/电池/服务重启可解释；错误可恢复且没有无界存储增长。
+当前设备注册客户端每次调用 `enroll()` 都生成新的随机 device_code；Edge 仅有注册和心跳路由，没有设备查询、撤销或 Token 轮换 API。数据库虽然有 `devices.revoked` 和 Token expiry 字段，但没有可供管理员安全操作的产品接口。
+
+必须先完成：
+1. Android 安装级 device_code 持久化，注册重试和 App 更新复用同一 UUID；
+2. Site Admin 设备清单和站点范围校验；
+3. Site Admin 设备撤销 API，包含原因、操作者和审计；
+4. 设备自助 Token 轮换，并定义响应丢失时的恢复/旧 Token 失效策略；
+5. 卸载重装/换机流程：旧身份先撤销，新安装生成新身份并使用新 Grant 注册；不删除历史录像与事件；
+6. 测试撤销后旧 Token 对 heartbeat、events、recording upload 均立即失效。
+
+同一安装实例的基础 Smoke 可以先做；但涉及 App 数据清除、卸载重装、换机、凭证丢失和长期设备轮替的正式 Soak 不得绕过此 Gate，也不得靠手工 SQL 代替产品接口。
+
+其余任务：30 分钟前台服务/相机 Smoke；2 小时分段录像；Room 索引和上传任务一致性；断网及进程重启；存储不足停止/恢复；设备生命周期 Gate 关闭后进行 24 小时 Soak。
+
+Exit criteria：没有无法解释的录像缺口；每段均有索引和上传任务；热/电池/服务重启可解释；错误可恢复且没有无界存储增长；撤销和轮换流程通过测试。
 
 ### Phase C — Edge AI 事件流水线
 
@@ -118,13 +132,34 @@ Exit criteria：P2P/TURN 路径可观测；权限撤销能终止会话；带宽�
 
 Exit criteria：无越界/过期动作；失联安全停止或 Home；舵机不持续堵转或过热。
 
+### Phase F0 — 启动并运维 Site Outbox Publisher（Central 事件消费的前置阶段）
+
+**BLOCKER：当前有 `outbox_worker.py`，但 Dockerfile 默认 CMD 只启动 Uvicorn，NAS Compose 只有 postgres 和 edge-api，没有 outbox-worker，也没有 MQTT 环境变量注入。按当前部署启动，事件会写入 Outbox，但 Publisher 不会运行，pending 会持续积压，attempts 不增长，当前也没有专用积压告警。**
+
+任务：
+1. 在 Compose 增加独立 `outbox-worker` 服务，复用 Edge 镜像并运行 `python -m aegis_edge.outbox_worker`；
+2. 注入数据库配置和 MQTT Host/Port/Credentials/CA，保证 Worker 可访问 DB 与 TLS Broker；
+3. 配置自动重启、进程健康监测和必要日志关联；
+4. 增加 pending 数量/最老年龄、dead 数量、attempts、最近成功发布时间和 Broker 状态告警；
+5. staging 验证停机积压、恢复消费、Broker 故障重试、Worker 重启/租约过期和重复投递；
+6. 确认站点发布的 payload 符合隐私 allowlist，并能被下游按 event_id 去重。
+
+Exit criteria：
+- Worker 进程确实在目标部署中运行且重启可恢复；
+- pending 行可以被持续领取并最终 published 或显式 dead；
+- MQTT TLS 与 Topic ACL 已验证；
+- pending 最老年龄和 dead 数量告警有效；
+- 发布确认、重试和重复投递均有可复核证据。
+
+在 Phase F0 通过之前，Central Consumer 的开发可做独立准备，但不得把 Edge→MQTT→Central 事件链路列为可集成验收或已交付功能。
+
 ### Phase F — Central 与多站点治理
 
 目标：实现 Hybrid Central 跨站点管理而不集中保存敏感媒体。
 
-任务：Organization/Site/Edge 注册；设备 Fleet/健康聚合/版本/配置分发；Outbox Consumer 与 event_id 去重；组织/站点 RBAC、SSO/MFA 和审计；站点离线、重连、配置冲突及升级策略。
+任务：Organization/Site/Edge 注册；设备 Fleet/健康聚合/版本/配置分发；在 Phase F0 Publisher 运行验收后实现 Central Outbox Consumer 与 event_id 去重；组织/站点 RBAC、SSO/MFA 和审计；站点离线、重连、配置冲突及升级策略。
 
-Exit criteria：Central 不读取站点媒体卷；站点离线可自治；跨站点访问有授权和审计；Central 故障不阻断本地录像。
+Exit criteria：Central 不读取站点媒体卷；站点离线可自治；跨站点访问有授权和审计；Central 故障不阻断本地录像；Outbox 消息链路已在 staging 完成端到端投递验收。
 
 ### Phase G — 生产发布和运营
 
