@@ -151,7 +151,7 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 
 ## 8. MQTT 基线
 
-当前 Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic helper 当前定义：
+事件写入时会创建持久化 Outbox row；MQTT QoS 1 + TLS 是预期发布通道，但当前 NAS Compose 没有启动 Outbox Publisher（详见 §9），因此不能认为事件已经实际投递。PTZ Topic helper 当前定义：
 - aegis/v1/{site_id}/{device_id}/ptz/cmd
 - aegis/v1/{site_id}/{device_id}/ptz/state
 
