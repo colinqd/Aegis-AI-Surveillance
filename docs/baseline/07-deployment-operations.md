@@ -17,10 +17,10 @@
 - Edge API：连接数据库私网和反向代理网络，不直接公开 DB；
 - Web Admin/Caddy：提供 HTTPS 入口和 API 反向代理；
 - NAS 录像卷：明确的宿主路径挂载到 Edge 容器；
-- MQTT Broker：如启用，应只对授权设备和 Edge 开放。
+- MQTT Broker：如启用，应只对授权设备和 Edge/Outbox Worker 开放。Outbox Worker 必须有独立进程、数据库与 TLS Broker 配置、自动重启和 pending/dead 告警。
 
 当前仓库已有：
-- deploy/nas/docker-compose.edge.yml：PostgreSQL + Edge API；
+- deploy/nas/docker-compose.edge.yml：当前仅部署 PostgreSQL + Edge API；Outbox Worker 尚未包含在 Compose 中，必须单独增加运行服务；
 - deploy/nas/docker-compose.yml：Web Console + Caddy；
 - preflight.sh、staging-preflight.sh、db-migrations.sh、backup-restore-drill.py、tls-check.sh、acceptance.sh。
 
