@@ -1,0 +1,178 @@
+# 04 — API 与消息协议基线
+
+## 1. 通用协议原则
+
+- Edge 业务 API 使用版本化 REST 前缀 /api/v1。
+- 设备/API/管理连接必须使用 HTTPS；内网可以使用受控内部 CA，但必须验证证书链和主机名。
+- 时间统一为 UTC；录像起止时间 Header 使用 Unix epoch milliseconds。
+- 设备请求使用 Bearer Token + X-Device-ID，服务端绑定设备与站点范围。
+- 创建和上传接口必须定义幂等规则；客户端允许安全重试。
+- 安全相关 JSON Schema 应禁止未定义字段。
+- FastAPI OpenAPI 是接口机器可读权威；本文件是当前接口目录摘要。
+
+## 2. 系统健康
+
+| 方法 | 路径 | 身份 | 说明 |
+|---|---|---|---|
+| GET | /healthz | 无业务身份 | 服务进程健康探针；不能证明 DB、NAS、MQTT 全链路健康 |
+
+## 3. 设备 API
+
+| 方法 | 路径 | 身份 | 约束 |
+|---|---|---|---|
+| POST | /api/v1/devices/enroll | 一次性注册码 | 原子消费注册码，返回 device_id、site_id、device_token、token_expires_at |
+| POST | /api/v1/devices/{device_id}/heartbeat | Device Bearer + X-Device-ID | URL device_id 必须等于当前认证设备 ID |
+
+Enrollment 请求字段：
+- enrollment_code；
+- device_code；
+- device_name；
+- platform（android/linux/windows/macos）；
+- app_version；
+- capabilities。
+
+注册码生命周期：
+1. 操作员通过可信本地 CLI 创建；
+2. Edge 使用 TOKEN_PEPPER 计算 HMAC-SHA-256，只保存摘要；
+3. Grant 有过期时间和消费时间；
+4. 注册事务锁定 Grant，并在创建设备时原子消费；
+5. 成功后原始 Device Token 仅返回一次，服务端保存摘要。
+
+Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像/PTZ 状态。设备状态不健康时仍需如实上报，不能将“API 接受”解释为摄像头正常。
+
+## 4. 事件 API
+
+| 方法 | 路径 | 身份 | 约束 |
+|---|---|---|---|
+| POST | /api/v1/events | Device Bearer + X-Device-ID | 必须提供 Idempotency-Key；重复键返回原事件 |
+
+字段包括 event_id、event_type、severity、confidence、started_at、ended_at、model_id、model_version 和 metadata。severity 当前取 info/low/medium/high/critical。结束时间不能早于开始时间，metadata 有配置大小上限。
+
+事件主记录与 Outbox row 在同一 PostgreSQL 事务创建。发送 Central 的 payload 必须用严格 allowlist 构建。
+
+## 5. 录像 API
+
+| 方法 | 路径 | 身份 | 用途 |
+|---|---|---|---|
+| PUT | /api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id} | Device Bearer + X-Device-ID | 流式上传 MP4 分段 |
+| GET | /api/v1/sites/{site_id}/devices/{device_id}/recordings | Device Bearer + X-Device-ID | 查询认证设备的录像索引 |
+| POST | /api/v1/events/{event_id}/recordings | Device Bearer + X-Device-ID | 关联该设备的录像段 |
+| GET | /api/v1/events/{event_id}/recordings | Device Bearer + X-Device-ID | 查询事件关联录像 |
+
+上传请求：
+- Content-Type: video/mp4；
+- Authorization: Bearer 设备 Token；
+- X-Device-ID：设备 ID；
+- Idempotency-Key：必须等于 segment_id；
+- X-Content-SHA256：64 位十六进制 SHA-256；
+- X-Recording-Started-At / X-Recording-Ended-At：epoch milliseconds；
+- X-Recording-Codec：video/avc；
+- Body：MP4 二进制流。
+
+服务端验证：
+- Token、Header Device ID、URL Device ID 和 site_id 一致；
+- segment_id/device_id 格式有效；
+- 幂等键与 segment_id 一致；
+- 时间范围有效；
+- codec 和 Content-Type 符合 H.264/MP4 契约；
+- 不超过 AEGIS_MAX_RECORDING_BYTES；
+- NAS 实际挂载存在，剩余空间不低于配置保留阈值；
+- 接收内容 SHA-256 与请求摘要匹配；
+- 重试请求的 site/device/digest 与既有索引一致。
+
+当前 Android Worker 每批最多处理 8 项。网络错误、HTTP 408、429 和 5xx 进入退避重试；不可重试的 4xx 转入 FAILED，原始本地文件仍保留供诊断。
+
+## 6. Storage API
+
+| 方法 | 路径 | 身份 | 用途 |
+|---|---|---|---|
+| GET | /api/v1/storage | Device Bearer + X-Device-ID | 站点卷容量、预留和配额状态 |
+| GET | /api/v1/storage/retention/preview | Device Bearer + X-Device-ID | 当前设备可见的只读过期录像预览 |
+
+响应中必须分别表达：
+- 物理卷总量/已用/空闲；
+- 最小剩余空间阈值；
+- 站点已索引使用量；
+- 仍有效的上传预留字节；
+- 可选站点硬配额；
+- 是否接受新录像。
+
+这些数值不可合并为单一“剩余容量”。
+
+## 7. Site Admin API
+
+根路径：/api/v1/admin/sites/{site_id}
+
+| 方法 | 子路径 | 最低角色 | 作用 |
+|---|---|---|---|
+| GET | /me | viewer | 返回服务端认证身份与角色 |
+| GET | /capacity-history | viewer | 容量历史 |
+| GET | /storage | viewer | 站点存储面板 |
+| PUT | /storage-policy | site_admin | 修改站点配额 |
+| GET | /retention-policies | viewer | 读取事件保留规则 |
+| PUT | /retention-policies | site_admin | 修改事件保留规则 |
+| GET | /recordings | viewer | 站点录像元数据 |
+| GET | /events | viewer | 站点事件时间线 |
+| GET | /retention/preview | viewer | 站点只读保留预览 |
+| GET | /legal-holds | viewer | 查询 Legal Hold |
+| POST | /legal-holds | operator | 新增 Legal Hold |
+| POST | /legal-holds/{hold_id}/release | site_admin | 释放 Legal Hold，必须提供原因 |
+| POST | /users | site_admin | 创建站点用户 |
+| GET | /users | site_admin | 查看站点用户 |
+| POST | /users/{target_user_id}/revoke | site_admin | 撤销站点用户 |
+| GET | /recording-audit | site_admin | 录像审计 |
+| GET | /audit | site_admin | 站点管理审计 |
+
+角色：
+- viewer：读取授权站点信息；
+- operator：viewer + 放置 Legal Hold；
+- site_admin：修改站点策略、释放 Legal Hold、用户生命周期和审计管理。
+
+每次请求必须在服务端核验 Token、角色和 URL site_id 与用户 site_id 一致。UI 隐藏按钮不是授权机制。
+
+## 8. MQTT 基线
+
+当前 Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic helper 当前定义：
+- aegis/v1/{site_id}/{device_id}/ptz/cmd
+- aegis/v1/{site_id}/{device_id}/ptz/state
+
+PTZ JSON Schema 位于 shared/mqtt-schemas/ptz-command.schema.json，字段包括：
+- command_id：命令唯一标识；
+- mode：TRACK / MANUAL / HOME / STOP；
+- track_id：可选跟踪 ID；
+- pan_target_deg：8–172 度；
+- tilt_target_deg：35–145 度；
+- valid_for_ms：1–1000 毫秒；
+- issued_at：时间戳。
+
+TRACK/MANUAL 必须包含两个角度。接收端拒绝额外字段、NaN/Infinity、越界值和过期指令；执行器仍需施加 slew limit 和 deadman。MQTT ACL 必须限定 site/device 范围，禁止匿名全局写入。
+
+注意：当前 PTZ helper 和 Schema 已存在，但 ESP32 固件当前为串口台架实现，MQTT Transport 尚未启用。
+
+## 9. Outbox 投递语义
+
+- Event 和 OutboxEvent 同一数据库事务写入；
+- Publisher 用行锁/租约避免多个 Worker 同时领取；
+- MQTT QoS 1；
+- 收到 Broker ACK 后才标记 published；
+- 失败退避，达到上限后进入 dead；
+- 整体为 at-least-once，不是 exactly-once。Central Consumer 必须按 event_id 去重。
+
+## 10. 版本和兼容
+
+- 不兼容 REST 变化应使用新版本或明确迁移窗口。
+- JSON Schema 字段添加/删除要评估旧端；安全命令使用 additionalProperties=false。
+- 编码/MIME 更改必须先让服务端双栈兼容，再升级客户端并考虑旧媒体播放。
+- 数据库迁移采用 expand/migrate/contract；先兼容旧端，再移除旧字段。
+- MQTT Topic 变化必须同步更新 ACL、发布者、订阅者并安排迁移窗口。
+- 日志禁止出现 Authorization、注册码、设备/用户 Token 或媒体内容。
+
+## 11. 当前接口缺口
+
+- 设备 Token 正式撤销/轮换 API；
+- 注册码管理 API、速率限制和审计；
+- 统一 OpenAPI 快照、契约测试和 SDK 生成；
+- Central 站点注册、Edge 信任和策略分发 API；
+- Viewer Session、播放授权与 WebRTC 信令 API；
+- PTZ MQTT Transport、ACK/state 和重放保护；
+- 完整 API 限流、代理请求体限制和安全响应头验收。
