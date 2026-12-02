@@ -7,7 +7,7 @@
 - [x] INIT-011 device enrollment with one-time site-scoped grants and HMAC-SHA-256 device credentials.
 - [x] INIT-012 persisted device heartbeats and last-seen tracking.
 - [x] INIT-013 idempotent event ingestion with transactional event + outbox insertion.
-- [x] INIT-014 leased MQTT QoS 1 outbox publisher with TLS, retries, dead-letter state, and a strict Central payload allowlist.
+- [x] INIT-014 Outbox Publisher source code: leased MQTT QoS 1, TLS, retries, dead-letter state and strict Central payload allowlist. **Runtime caveat:** the current NAS Dockerfile/Compose does not start the worker; actual publishing is not deployed or operationally verified (see Phase F0 blocker below).
 - [x] Alembic initial Edge database migration and Python CI workflow.
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
 - [x] Android camera foreground service lifecycle baseline.
