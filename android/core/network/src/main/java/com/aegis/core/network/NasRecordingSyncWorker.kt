@@ -1,6 +1,7 @@
 package com.aegis.core.network
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.aegis.core.database.AegisDatabaseProvider
@@ -25,13 +26,17 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
         .build()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val config = NasSyncConfigStore.load(applicationContext) ?: return@withContext Result.success()
+        val config = NasSyncConfigStore.load(applicationContext) ?: run {
+            Log.w(TAG, "nas_sync_config_missing; upload_jobs_remain_waiting")
+            return@withContext Result.success()
+        }
         val database = AegisDatabaseProvider.get(applicationContext)
         val uploadDao = database.recordingUploadDao()
         val segmentDao = database.recordingSegmentDao()
         val now = System.currentTimeMillis()
         uploadDao.recoverInterruptedUploads(now)
         val jobs = uploadDao.due(now, BATCH_SIZE)
+        Log.i(TAG, "nas_sync_batch_started due_jobs=" + jobs.size)
         var shouldRetry = false
 
         for (job in jobs) {
@@ -41,12 +46,14 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
             if (segment == null) {
                 uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
                     job.attemptCount + 1, "segment_metadata_missing", Long.MAX_VALUE)
+                Log.e(TAG, "nas_upload_failed segment_id=" + job.segmentId + " reason=segment_metadata_missing")
                 continue
             }
             val file = File(segment.localPath)
             if (!file.isFile || file.length() != segment.sizeBytes) {
                 uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
                     job.attemptCount + 1, "local_file_missing_or_size_mismatch", Long.MAX_VALUE)
+                Log.e(TAG, "nas_upload_failed segment_id=" + job.segmentId + " reason=local_file_missing_or_size_mismatch")
                 continue
             }
 
@@ -71,22 +78,42 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
             try {
                 client.newCall(request).execute().use { response ->
                     when {
-                        response.isSuccessful -> uploadDao.markUploaded(
-                            job.segmentId, System.currentTimeMillis(), endpoint.encodedPath)
+                        response.isSuccessful -> {
+                            uploadDao.markUploaded(
+                                job.segmentId, System.currentTimeMillis(), endpoint.encodedPath)
+                            Log.i(TAG, "nas_recording_uploaded segment_id=" + job.segmentId +
+                                " bytes=" + segment.sizeBytes)
+                        }
                         response.code == 408 || response.code == 429 || response.code >= 500 -> {
                             scheduleRetry(uploadDao, job, "nas_http_${response.code}")
+                            Log.w(TAG, "nas_upload_retry_scheduled segment_id=" + job.segmentId +
+                                " http=" + response.code)
                             shouldRetry = true
                         }
-                        else -> uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
-                            job.attemptCount + 1, "nas_http_${response.code}", Long.MAX_VALUE)
+                        else -> {
+                            uploadDao.updateState(job.segmentId, RecordingUploadJob.STATE_FAILED,
+                                job.attemptCount + 1, "nas_http_${response.code}", Long.MAX_VALUE)
+                            Log.e(TAG, "nas_upload_failed segment_id=" + job.segmentId +
+                                " http=" + response.code)
+                        }
                     }
                 }
             } catch (error: Exception) {
                 scheduleRetry(uploadDao, job, error.javaClass.simpleName)
+                Log.w(TAG, "nas_upload_retry_scheduled segment_id=" + job.segmentId +
+                    " error=" + error.javaClass.simpleName)
                 shouldRetry = true
             }
         }
-        if (shouldRetry) Result.retry() else Result.success()
+        val moreDueJobs = uploadDao.due(System.currentTimeMillis(), 1).isNotEmpty()
+        if (shouldRetry || moreDueJobs) {
+            Log.i(TAG, "nas_sync_batch_deferred retry=" + shouldRetry +
+                " more_due_jobs=" + moreDueJobs)
+            Result.retry()
+        } else {
+            Log.i(TAG, "nas_sync_queue_idle")
+            Result.success()
+        }
     }
 
     private suspend fun scheduleRetry(
@@ -110,6 +137,7 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
     }
 
     companion object {
+        private const val TAG = "AegisNasSync"
         private const val BATCH_SIZE = 8
         private const val MAX_ATTEMPTS = 12
         private const val UPLOAD_LEASE_MS = 10L * 60L * 1000L

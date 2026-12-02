@@ -14,6 +14,7 @@ class EnrollmentRequest(BaseModel):
 
 class EnrollmentResponse(BaseModel):
     device_id: str
+    site_id: str
     device_token: str
     token_expires_at: datetime
 

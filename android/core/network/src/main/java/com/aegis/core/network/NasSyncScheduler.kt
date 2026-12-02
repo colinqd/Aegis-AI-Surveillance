@@ -1,6 +1,7 @@
 package com.aegis.core.network
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -16,6 +17,7 @@ object NasSyncScheduler {
 
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<NasRecordingSyncWorker>()
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)

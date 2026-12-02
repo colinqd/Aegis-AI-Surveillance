@@ -4,40 +4,281 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.aegis.core.network.NasDeviceEnrollmentClient
+import com.aegis.core.network.NasSyncConfig
+import com.aegis.core.network.NasSyncConfigStore
+import com.aegis.core.network.NasSyncScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
-                == PackageManager.PERMISSION_GRANTED) startMonitoringService()
-            else statusView?.text = "Camera permission is required to start monitoring."
-        }
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var statusView: TextView? = null
+    private lateinit var cameraStatusView: TextView
+    private lateinit var nasStatusView: TextView
+    private lateinit var enrollmentSection: LinearLayout
+    private lateinit var configuredSection: LinearLayout
+    private lateinit var baseUrlInput: EditText
+    private lateinit var siteIdInput: EditText
+    private lateinit var enrollmentCodeInput: EditText
+    private lateinit var registerButton: Button
+    private lateinit var syncNowButton: Button
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED
+            ) {
+                startMonitoringService()
+            } else {
+                cameraStatusView.text = "需要摄像头权限才能启动本地录像服务。"
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        statusView = TextView(this).apply {
-            text = "Aegis is ready. Grant camera permission to start the monitoring service."
-            textSize = 18f
-            setPadding(32, 48, 32, 32)
-        }
-        setContentView(statusView)
+        setContentView(buildContentView())
+        renderNasConfiguration(NasSyncConfigStore.load(applicationContext))
         ensurePermissions()
+    }
+
+    private fun buildContentView(): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(32))
+        }
+
+        page.addView(TextView(this).apply {
+            text = "Aegis 智能监控"
+            textSize = 24f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }, matchWidth())
+
+        page.addView(TextView(this).apply {
+            text = "本地 H.264 录像与 NAS 站点存储"
+            textSize = 14f
+            setPadding(0, dp(4), 0, dp(16))
+        }, matchWidth())
+
+        cameraStatusView = TextView(this).apply {
+            text = "正在检查摄像头服务状态……"
+            textSize = 14f
+            setPadding(0, 0, 0, dp(20))
+        }
+        page.addView(cameraStatusView, matchWidth())
+
+        page.addView(TextView(this).apply {
+            text = "NAS Edge 设备注册"
+            textSize = 20f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }, matchWidth())
+
+        nasStatusView = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(12))
+        }
+        page.addView(nasStatusView, matchWidth())
+
+        enrollmentSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        baseUrlInput = addInput(
+            enrollmentSection,
+            "Edge HTTPS 地址",
+            "例如：https://nas.example.com",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        ).apply {
+            setText("https://192.168.110.228:9443")
+        }
+        siteIdInput = addInput(
+            enrollmentSection,
+            "Site ID",
+            "例如：test-site-01",
+            InputType.TYPE_CLASS_TEXT
+        ).apply {
+            setText("test-site-01")
+        }
+        enrollmentCodeInput = addInput(
+            enrollmentSection,
+            "一次性设备注册码",
+            "从 NAS Edge 管理终端生成后安全粘贴",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+        enrollmentSection.addView(TextView(this).apply {
+            text = "注册码只用于首次设备登记。登记成功后，设备令牌会直接加密保存，不会显示或写入日志。"
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(12))
+        }, matchWidth())
+
+        registerButton = Button(this).apply {
+            text = "注册设备并启用录像上传"
+            setOnClickListener { registerDevice() }
+        }
+        enrollmentSection.addView(registerButton, matchWidth())
+        page.addView(enrollmentSection, matchWidth())
+
+        configuredSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val configuredSummary = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        configuredSection.addView(configuredSummary, matchWidth())
+        syncNowButton = Button(this).apply {
+            text = "立即同步待上传录像"
+            setOnClickListener {
+                NasSyncScheduler.enqueue(applicationContext)
+                nasStatusView.text = "已提交同步任务。请稍后检查 NAS 文件和上传任务状态。"
+                isEnabled = false
+                postDelayed({ isEnabled = true }, 3_000)
+            }
+        }
+        configuredSection.addView(syncNowButton, matchWidth())
+        page.addView(configuredSection, matchWidth())
+
+        val scroll = ScrollView(this)
+        scroll.addView(page, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        // Keep the summary view accessible when the saved configuration is rendered.
+        configuredSection.tag = configuredSummary
+        return scroll
+    }
+
+    private fun addInput(
+        parent: LinearLayout,
+        label: String,
+        hint: String,
+        inputType: Int
+    ): EditText {
+        parent.addView(TextView(this).apply {
+            text = label
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(4))
+        }, matchWidth())
+
+        return EditText(this).apply {
+            this.hint = hint
+            this.inputType = inputType
+            isFocusable = true
+            isFocusableInTouchMode = true
+            showSoftInputOnFocus = true
+            setSingleLine(true)
+            minHeight = dp(52)
+            textSize = 15f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                requestFocus()
+                post {
+                    (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            parent.addView(this, matchWidth())
+        }
+    }
+
+    private fun renderNasConfiguration(config: NasSyncConfig?) {
+        if (config == null) {
+            enrollmentSection.visibility = View.VISIBLE
+            configuredSection.visibility = View.GONE
+            nasStatusView.text = "尚未配置 NAS。录像会继续保存在手机本地；配置设备注册后才会开始上传。"
+            return
+        }
+
+        enrollmentSection.visibility = View.GONE
+        configuredSection.visibility = View.VISIBLE
+        nasStatusView.text = "设备已注册，NAS 上传配置已加密保存。"
+        val summary = configuredSection.tag as TextView
+        summary.text = "Edge：${config.baseUrl}\nSite ID：${config.siteId}\nDevice ID：${config.deviceId}\n设备令牌：已在 Android Keystore 保护下保存"
+    }
+
+    private fun registerDevice() {
+        val baseUrl = baseUrlInput.text.toString().trim()
+        val siteId = siteIdInput.text.toString().trim()
+        val enrollmentCode = enrollmentCodeInput.text.toString()
+
+        if (baseUrl.isBlank() || siteId.isBlank() || enrollmentCode.isBlank()) {
+            nasStatusView.text = "请填写 Edge HTTPS 地址、Site ID 和一次性注册码。"
+            return
+        }
+
+        registerButton.isEnabled = false
+        nasStatusView.text = "正在连接 Edge 并登记设备……"
+
+        activityScope.launch {
+            try {
+                val enrollment = NasDeviceEnrollmentClient.enroll(
+                    baseUrlInput = baseUrl,
+                    siteIdInput = siteId,
+                    enrollmentCodeInput = enrollmentCode,
+                    appVersion = BuildConfig.VERSION_NAME
+                )
+
+                val config = NasSyncConfig(
+                    baseUrl = baseUrl.trim().trimEnd('/'),
+                    siteId = enrollment.siteId,
+                    deviceId = enrollment.deviceId,
+                    bearerToken = enrollment.deviceToken
+                )
+                NasSyncConfigStore.save(applicationContext, config)
+                enrollmentCodeInput.text?.clear()
+
+                // WAITING_CONFIG rows are already eligible in RecordingUploadDao.due().
+                // Enqueueing the worker now resumes all existing local recording jobs.
+                NasSyncScheduler.enqueue(applicationContext)
+                renderNasConfiguration(config)
+                nasStatusView.text = if (enrollment.siteId.equals(siteId, ignoreCase = true)) {
+                    "设备注册成功。已有录像上传任务已加入同步队列。"
+                } else {
+                    "设备注册成功，但注册码所属站点与输入的 Site ID 不同。已采用服务端返回的 Site ID：" +
+                        enrollment.siteId + "。请核对站点后再继续。"
+                }
+            } catch (error: Exception) {
+                nasStatusView.text = "设备注册失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                registerButton.isEnabled = true
+            }
+        }
     }
 
     private fun ensurePermissions() {
         val required = buildList {
             if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.CAMERA)
+            }
             if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.POST_NOTIFICATIONS)
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+
         if (required.isEmpty()) startMonitoringService()
         else permissionLauncher.launch(required.toTypedArray())
     }
@@ -45,6 +286,20 @@ class MainActivity : ComponentActivity() {
     private fun startMonitoringService() {
         val intent = Intent(this, CameraMonitorService::class.java)
         ContextCompat.startForegroundService(this, intent)
-        statusView?.text = "Monitoring service requested. Verify the ongoing notification and camera recording on this device."
+        cameraStatusView.text = "监控服务已启动请求。请确认持续通知和本地录像状态。"
     }
+
+    override fun onDestroy() {
+        activityScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun matchWidth(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 }

@@ -7,7 +7,7 @@
 - [x] INIT-011 device enrollment with one-time site-scoped grants and HMAC-SHA-256 device credentials.
 - [x] INIT-012 persisted device heartbeats and last-seen tracking.
 - [x] INIT-013 idempotent event ingestion with transactional event + outbox insertion.
-- [x] INIT-014 leased MQTT QoS 1 outbox publisher with TLS, retries, dead-letter state, and a strict Central payload allowlist.
+- [x] INIT-014 Outbox Publisher source code: leased MQTT QoS 1, TLS, retries, dead-letter state and strict Central payload allowlist. **Runtime caveat:** the current NAS Dockerfile/Compose does not start the worker; actual publishing is not deployed or operationally verified (see Phase F0 blocker below).
 - [x] Alembic initial Edge database migration and Python CI workflow.
 - [x] INIT-015 Android Gradle multi-module foundation: app, CameraX, TFLite interface, recording policy, PTZ tracking controller, networking helpers, and Room local event storage.
 - [x] Android camera foreground service lifecycle baseline.
@@ -206,3 +206,59 @@ The console is a functional API-backed first release, not a production SSO porta
 - Dependency audit passed against committed lockfile; artifact `15336983617` contains the lockfile/report. Runner diagnostics passed on hosted Ubuntu 22.04. Android CI assembled Debug APK, generated SHA-256 manifest and uploaded artifact `15336824754` (`aegis-android-debug-apk`, about 11.3 MB, 7-day retention).
 - **Not yet a live site acceptance:** no real NAS host/DNS/ACME or internal CA, staging credentials/site IDs, PostgreSQL NAS volume, recording-media snapshot restore, live RBAC execution, or physical Android device was available to this CI run. The Android foreground service is not yet wired end-to-end to CameraX segmented recording and NAS sync; 24-hour monitoring/soak is therefore not claimed. Operator must follow `docs/deployment/init-025-staging-acceptance.md` and `android/docs/INIT-025-physical-device-soak.md` before production promotion.
 - PR #1 remains Open/Draft and unmerged.
+
+
+---
+
+## Current branch status addendum — 2026-12-02
+
+This dated addendum supersedes earlier checklist statements in this historical status log where they conflict with the current branch. See [Project Design Baseline V1.0](../baseline/README.md) for the complete target architecture and acceptance gates.
+
+### Current GitHub snapshot
+- Reviewed branch: feat/android-nas-device-enrollment.
+- Source snapshot at the start of the three-point operational review (remote branch HEAD before these corrective documentation commits): `733dc0616bee04ea48a6751af29a6889ed828d01`. This is a fixed review snapshot, not a claim that the branch remains at this SHA; use PR #2 for the live HEAD.
+- PR #2 targets feat/init-011-014-edge-api and remains open/unmerged.
+- Android CI run 46784423864 passed and produced Debug APK artifact 15557254378.
+- Edge API CI run 46784423797 passed.
+- These CI runs validate their configured jobs only; they do not establish live NAS or physical Android acceptance.
+
+### Device enrollment and upload implementation state
+- The current branch contains the Android enrollment UI/client and Edge enrollment endpoint.
+- The current branch accepts the documented safe short Site ID format for staging.
+- The current branch contains the durable Android NAS upload queue/Worker and Edge streaming MP4 ingestion/index path.
+- A local Caddy Root CA is present only in Android Debug resource overlays; it must not be included in Release artifacts.
+- The latest Debug APK was assembled successfully, but installation and device registration with that exact artifact still require physical-device confirmation.
+- Until registration and NAS upload acceptance pass, do not report any pre-existing WAITING_CONFIG recordings as uploaded or synchronized.
+
+### Explicitly not production-accepted
+- Android 24/7 continuous operation and OEM-specific lifecycle behavior;
+- end-to-end historical recording upload and interruption recovery on the target phone/NAS;
+- AI model loading, people/animal/face/fall accuracy and privacy governance;
+- WebRTC live preview, TURN fallback and two-way audio;
+- ESP32 MQTT transport and physical dual-servo qualification;
+- complete Central management implementation;
+- live NAS deployment, operational monitoring and independent database/media restore drills.
+
+For current release sequencing, use [08 — Roadmap and Acceptance](../baseline/08-roadmap-and-acceptance.md).
+
+
+### Critical operational blockers — reviewed 2026-12-02
+
+#### Outbox Publisher runtime is not deployed
+- `outbox_worker.py` contains a worker entry point, but the Edge Dockerfile CMD starts only Uvicorn.
+- `deploy/nas/docker-compose.edge.yml` currently defines only `postgres` and `edge-api`; it does not define an `outbox-worker` service or inject MQTT connection settings.
+- Under the committed Compose deployment, event rows can be committed with `outbox_events.status=pending`, but the Publisher does not run. Without a worker claim, `attempts` remains unchanged and `published_at` remains null.
+- There is no dedicated outbox pending-age/dead-row alert in the current deployment definition.
+- Status: Outbox persistence implemented; Publisher runtime deployment and operational monitoring NOT IMPLEMENTED / NOT VERIFIED. Phase F0 must precede Central event-consumer integration acceptance.
+
+#### Device revoke and token rotation APIs are absent
+- `routers/devices.py` currently exposes only enrollment and heartbeat routes.
+- The Device model has `revoked` and `token_expires_at` fields, and authentication rejects a revoked/expired credential, but no device revoke route or token rotation route is exposed.
+- Site User revoke is not a substitute for Device revoke.
+- Android currently calls `UUID.randomUUID()` inside each `NasDeviceEnrollmentClient.enroll()` invocation. This is not a stable installation ID. Repeated enrollment can create multiple device identities; the global unique constraint mainly prevents reusing the exact same device_code, but it does not automatically revoke an older device row or token.
+- Status: Device credential enforcement fields exist; device inventory/revocation, stable installation identity, token rotation and re-enrollment recovery NOT IMPLEMENTED. Close Phase B Gate 0 before reinstall/replacement or repeatable long-duration field tests. A same-install smoke test may proceed without reinstalling or resetting app data.
+
+#### Review-head bookkeeping
+- The reviewed branch snapshot above is fixed to the remote HEAD observed before these corrections.
+- Documentation correction commits advance the branch HEAD. Do not copy the fixed review SHA into a “current HEAD” field; query the branch/PR head for live state.
+- Latest CI evidence remains run 46784423864 (Android) and 46784423797 (Edge API) for code commit f70a8f37b2ed3f51801f897996e63a675ef1b881. Those runs do not validate the new documentation or close the operational blockers.

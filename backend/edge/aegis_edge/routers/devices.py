@@ -54,7 +54,12 @@ def enroll(payload: EnrollmentRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=409, detail="device_code_already_enrolled")
     db.refresh(device)
-    return EnrollmentResponse(device_id=device.id, device_token=raw_token, token_expires_at=expires_at)
+    return EnrollmentResponse(
+        device_id=device.id,
+        site_id=device.site_id,
+        device_token=raw_token,
+        token_expires_at=expires_at,
+    )
 
 
 @router.post("/{device_id}/heartbeat", status_code=202)

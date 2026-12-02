@@ -1,6 +1,7 @@
 """Provision a site-scoped API identity; the raw token is shown only once."""
 import argparse
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.exc import IntegrityError
@@ -11,10 +12,8 @@ from aegis_edge.security import issue_token, token_digest
 
 def create_site_user(*, site_id: str, email: str, display_name: str, role: str,
                      ttl_days: int = 90) -> dict:
-    try:
-        uuid.UUID(site_id)
-    except ValueError as exc:
-        raise ValueError("site_id_must_be_uuid") from exc
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,35}", site_id):
+        raise ValueError("site_id_must_be_1_to_36_safe_characters")
     if role not in {"site_admin", "operator", "viewer"}:
         raise ValueError("invalid_site_role")
     if not email or len(email) > 254 or "@" not in email:
