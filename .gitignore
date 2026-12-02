@@ -25,6 +25,11 @@ face-data/
 local.properties
 .idea/
 
+# Node / web-admin
+node_modules/
+**/dist/
+*.tsbuildinfo
+
 # Python
 __pycache__/
 *.py[cod]

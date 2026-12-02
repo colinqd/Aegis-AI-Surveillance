@@ -130,8 +130,35 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 
 每次请求必须在服务端核验 Token、角色和 URL site_id 与用户 site_id 一致。UI 隐藏按钮不是授权机制。
 
-## 8. MQTT 基线
+## 7.5 PTZ 控制通道（站点本地 HTTPS）
 
+控制器与执行器是不同进程：Android 计算目标角度，ESP32 执行动作。Edge 作为会合点，
+**不驱动舵机**。
+
+| 方法 | 路径 | 身份 | 约束 |
+|---|---|---|---|
+| POST | /api/v1/sites/{site_id}/devices/{device_id}/ptz/commands | Device Bearer + X-Device-ID | 幂等；新命令取代未执行命令 |
+| GET | /api/v1/sites/{site_id}/devices/{device_id}/ptz/commands/next | 同上 | 每条命令只投递一次；过期返回 204 |
+| POST | /api/v1/sites/{site_id}/devices/{device_id}/ptz/state | 同上 | 执行器上报实际角度与结果 |
+| GET | /api/v1/sites/{site_id}/devices/{device_id}/ptz/state | 同上 | 未上报时 404 |
+
+命令字段与 `shared/mqtt-schemas/ptz-command.schema.json` 一致：`command_id`、`mode`、
+`pan_target_deg`（8–172）、`tilt_target_deg`（35–145）、`valid_for_ms`（1–1000）、`track_id`、
+`issued_at`。TRACK/MANUAL 必须带两个角度；STOP/HOME 不需要。
+
+服务端保证：
+
+- 同一 `command_id` 重放返回 200 且 `duplicate=true`，不产生第二条可执行命令；
+- 新命令把该设备未执行的旧命令置为 `expired`；
+- 命令在 `expires_at` 之后不再投递，这是 deadman 的第一道闸。
+
+执行器仍必须自行施加 slew limit、机械限位、deadman 与 Home 回退。Edge 的校验只防越界与重放，
+不能替代舵机侧安全逻辑。
+
+当前 MQTT 传输尚未实现，本通道为 HTTPS 轮询；PTZ Topic 定义保留用于未来迁移。
+
+
+## 8. MQTT 基线
 当前 Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic helper 当前定义：
 - aegis/v1/{site_id}/{device_id}/ptz/cmd
 - aegis/v1/{site_id}/{device_id}/ptz/state

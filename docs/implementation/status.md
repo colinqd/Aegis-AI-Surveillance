@@ -340,3 +340,45 @@ only ever show an empty event timeline. This change closes that gap.
   binds without error, but the live trigger belongs to the Phase B soak.
 - AI status is reported as `disabled`; no model is loaded yet.
 
+
+---
+
+## PTZ control channel and console acceptance — 2026-12-02
+
+### Implemented
+
+- **Edge rendezvous API** (`routers/ptz.py`, migration `0009_ptz_control_channel`). The
+  controller and the actuator are separate processes, so Edge stores the newest command and
+  the executor polls for it:
+  - `POST .../ptz/commands` issues a command. A retried `command_id` is idempotent (200,
+    `duplicate=true`); a new command supersedes any pending one so the mount never follows an
+    abandoned target.
+  - `GET .../ptz/commands/next` delivers a command exactly once, or 204.
+  - `POST .../ptz/state` and `GET .../ptz/state` carry the applied angles and outcome.
+  - Expiry is enforced before delivery, so a device that reconnects late cannot replay a stale
+    target (deadman at the rendezvous).
+- **Executor simulator** (`deploy/nas/ptz-simulator.py`) stands in for the ESP32: it polls the
+  same endpoints over verified TLS and applies the firmware safety rules (travel clamps,
+  slew limit, expiry rejection, HOME/STOP).
+- **Console live acceptance** (`web-admin/e2e/console-live.mjs`) drives a real browser against
+  the live Edge API through the Vite proxy.
+
+### Verified
+
+- 7 new backend tests (48 total): delivery, idempotency, supersession, mode-conditional angles,
+  mechanical limits, expiry, device scope.
+- Migration `0009_ptz_control_channel` applied; `check_migrations.py` reports the repository
+  head.
+- End-to-end over HTTPS with the bundled CA: `MANUAL 120/70` was applied and reported
+  `applied pan=120.0 tilt=70.0`; `HOME` was applied and reported `applied pan=90.0 tilt=90.0`.
+- Web console acceptance passed against live data: recording count, NAS usage, and an event
+  timeline containing `motion_detected` with its severity.
+
+### Not verified
+
+- A **physical ESP32** has not been used: no hardware and no PlatformIO toolchain are available
+  here. The firmware still speaks only the serial bench protocol; the network transport and
+  slew/deadman implementation on the device remain to be written and qualified.
+- MQTT transport for PTZ is still unimplemented; the channel above is HTTPS.
+
+

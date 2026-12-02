@@ -1,0 +1,191 @@
+"""Site-local PTZ control channel.
+
+The controller and the actuator are different processes: the Android device computes a
+target and posts a short-lived command, while the ESP32 executor polls for the next command
+and reports the state it actually applied. Edge is the rendezvous; it enforces expiry and
+single consumption so a late or duplicate delivery cannot replay a stale target.
+"""
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from aegis_edge.db import get_db
+from aegis_edge.models import Device, PtzCommand, PtzState
+from aegis_edge.schemas import (
+    PtzCommandDelivery,
+    PtzCommandRequest,
+    PtzCommandResponse,
+    PtzStateRequest,
+    PtzStateResponse,
+)
+from aegis_edge.security import authenticate_device
+
+router = APIRouter(
+    prefix="/api/v1/sites/{site_id}/devices/{device_id}/ptz",
+    tags=["ptz"],
+)
+
+
+def _require_device_scope(site_id: str, device_id: str, device: Device) -> None:
+    if device.id != device_id or device.site_id != site_id:
+        raise HTTPException(status_code=403, detail="ptz_device_scope_mismatch")
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalise stored timestamps.
+
+    SQLite drops the offset, PostgreSQL keeps it; comparing them only works once both are
+    timezone-aware, so the check is done in Python instead of in the query.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+@router.post("/commands", response_model=PtzCommandResponse, status_code=201)
+def issue_command(
+    site_id: str,
+    device_id: str,
+    payload: PtzCommandRequest,
+    response: Response,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    _require_device_scope(site_id, device_id, device)
+
+    existing = db.get(PtzCommand, payload.command_id)
+    if existing is not None:
+        if existing.device_id != device_id or existing.site_id != site_id:
+            raise HTTPException(status_code=409, detail="ptz_command_id_conflict")
+        # A retried command is accepted but did not create anything new.
+        response.status_code = 200
+        return PtzCommandResponse(
+            command_id=existing.id, accepted=True, duplicate=True, expires_at=existing.expires_at
+        )
+
+    now = datetime.now(timezone.utc)
+    # Only the newest command may execute. An older pending command is superseded rather
+    # than queued, so the mount never follows a target the controller abandoned.
+    stale = db.scalars(
+        select(PtzCommand).where(
+            PtzCommand.device_id == device_id,
+            PtzCommand.status == "pending",
+        )
+    ).all()
+    for command in stale:
+        command.status = "expired"
+
+    issued = PtzCommand(
+        id=payload.command_id,
+        site_id=site_id,
+        device_id=device_id,
+        mode=payload.mode,
+        track_id=payload.track_id,
+        pan_target_deg=payload.pan_target_deg,
+        tilt_target_deg=payload.tilt_target_deg,
+        valid_for_ms=payload.valid_for_ms,
+        issued_at=payload.issued_at or now,
+        expires_at=now + timedelta(milliseconds=payload.valid_for_ms),
+        status="pending",
+    )
+    db.add(issued)
+    db.commit()
+    return PtzCommandResponse(
+        command_id=issued.id, accepted=True, duplicate=False, expires_at=issued.expires_at
+    )
+
+
+@router.get("/commands/next", response_model=PtzCommandDelivery, responses={204: {"description": "No pending command"}})
+def next_command(
+    site_id: str,
+    device_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    _require_device_scope(site_id, device_id, device)
+    now = datetime.now(timezone.utc)
+    command = db.scalars(
+        select(PtzCommand)
+        .where(
+            PtzCommand.device_id == device_id,
+            PtzCommand.status == "pending",
+        )
+        .order_by(PtzCommand.received_at.desc())
+    ).first()
+    if command is None:
+        return Response(status_code=204)
+
+    if _as_utc(command.expires_at) <= now:
+        command.status = "expired"
+        db.commit()
+        return Response(status_code=204)
+
+    command.status = "consumed"
+    command.consumed_at = now
+    db.commit()
+    return PtzCommandDelivery(
+        command_id=command.id,
+        mode=command.mode,
+        track_id=command.track_id,
+        pan_target_deg=command.pan_target_deg,
+        tilt_target_deg=command.tilt_target_deg,
+        valid_for_ms=command.valid_for_ms,
+        issued_at=command.issued_at,
+        expires_at=command.expires_at,
+    )
+
+
+@router.post("/state", response_model=PtzStateResponse, status_code=202)
+def report_state(
+    site_id: str,
+    device_id: str,
+    payload: PtzStateRequest,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    _require_device_scope(site_id, device_id, device)
+    now = datetime.now(timezone.utc)
+    state = db.get(PtzState, device_id)
+    if state is None:
+        state = PtzState(device_id=device_id, site_id=site_id, mode=payload.mode, status=payload.status)
+        db.add(state)
+    state.command_id = payload.command_id
+    state.mode = payload.mode
+    state.pan_deg = payload.pan_deg
+    state.tilt_deg = payload.tilt_deg
+    state.status = payload.status
+    state.reported_at = now
+    db.commit()
+    return PtzStateResponse(
+        device_id=device_id,
+        command_id=state.command_id,
+        mode=state.mode,
+        pan_deg=state.pan_deg,
+        tilt_deg=state.tilt_deg,
+        status=state.status,
+        reported_at=now,
+    )
+
+
+@router.get("/state", response_model=PtzStateResponse)
+def read_state(
+    site_id: str,
+    device_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    _require_device_scope(site_id, device_id, device)
+    state = db.get(PtzState, device_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="ptz_state_not_reported")
+    return PtzStateResponse(
+        device_id=state.device_id,
+        command_id=state.command_id,
+        mode=state.mode,
+        pan_deg=state.pan_deg,
+        tilt_deg=state.tilt_deg,
+        status=state.status,
+        reported_at=state.reported_at,
+    )
