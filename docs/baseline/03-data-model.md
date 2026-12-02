@@ -14,13 +14,36 @@ Aegis 按数据所有权分为三层：
 
 - site_id：当前 Edge 接受 1–36 位字母、数字、连字符或下划线，首位必须为字母或数字。测试可使用 test-site-01；数据库当前以字符串保存，不依赖 Site 表外键。
 - device_id：服务端生成 UUID。
-- device_code：客户端设备实例 ID；当前数据库有全局唯一约束。设备重装/重新注册时必须先定义旧设备撤销策略。
+- device_code：客户端设备实例 ID；当前数据库对其施加全局唯一约束（`uq_devices_device_code`）。当前 Android `NasDeviceEnrollmentClient.enroll()` 在每次注册调用中直接执行 `UUID.randomUUID()`，尚未持久化为稳定的安装标识。
 - event_id：事件 UUID；事件按 device_id + Idempotency-Key 防重。
 - segment_id：录像分段 UUID；本地索引、上传 API、NAS 文件名和 Edge 索引必须一致。
 - site_user_id：站点管理身份标识。
 - 时间戳统一使用 UTC 带时区；Android 录像上传头使用 epoch milliseconds。
 
 设备请求必须同时验证 Token 和 X-Device-ID，并检查设备所属 site_id。管理 API 使用独立的 Site User 身份，不得用设备 Token 代替管理身份。
+
+## 2.1 设备安装身份、重新注册与 Token 生命周期（必须先闭环）
+
+### 当前代码事实
+- `devices.revoked` 和 `token_expires_at` 字段已存在，认证依赖会拒绝已吊销或过期设备。
+- 当前 `POST /api/v1/devices/enroll` 与 `POST /api/v1/devices/{device_id}/heartbeat` 是 `routers/devices.py` 的全部设备路由。
+- 当前没有设备查询/管理列表 API、设备撤销 API，也没有 Token 轮换 API。Site User 撤销端点不能撤销 Device。
+- Android 每次调用 `enroll()` 都重新生成随机 device_code；重新发起注册会创建一个新的客户端身份候选，而不是稳定重用上一安装 ID。
+- 数据库对 device_code 全局唯一。随机 UUID 通常不会在重新安装时碰撞；但旧 Device 行和旧 Token 不会因为新设备注册而自动失效。若未来改为稳定 ID，重用旧 device_code 还会被全局唯一约束拒绝。
+
+### 冻结的目标策略（实施前置）
+1. **安装标识稳定性**：Android 在首次安装后生成一个 installation-scoped UUID，并在应用更新/进程重启期间持久保存；注册重试、网络超时重试和 Token 轮换均复用该标识。不要在每次 `enroll()` 调用时新建 UUID。
+2. **重装定义**：清除应用数据或卸载重装视为新安装身份，生成新的 installation UUID 和新的 device_id；不自动把新安装绑定到旧 Device 行。
+3. **旧设备撤销**：站点管理员必须能查询站点设备清单，并通过 Site Admin 授权的撤销 API 撤销旧 Device；撤销必须写明原因并记录审计。被撤销设备的心跳、事件和录像上传立即拒绝。
+4. **重新入网**：旧设备撤销后，管理员为新安装生成新的短时一次性 Grant，新安装使用新 installation UUID 完成注册。历史事件、录像索引和审计继续保留，不级联删除。
+5. **Token 轮换**：正常在线设备可通过现有有效 Token 请求自助轮换；新 Token 与旧 Token 的替换必须原子完成，旧 Token 立即失效，新 Token 只返回一次并由 Android Keystore 保存。丢失旧 Token 时不允许匿名找回，应由管理员撤销旧设备并走新 Grant 注册。
+6. **注册响应丢失**：必须设计服务端已消费 Grant、客户端未收到响应的恢复流程，避免操作员只能手工改库。方案需明确如何查找孤儿 Device、撤销并重新发 Grant；不得为了重放而明文保存 Token。
+
+### 唯一约束与迁移
+- 当前全局唯一约束暂时保留；installation UUID 每次安装唯一，不应复用已存在的 Device ID。
+- 如果产品后续需要跨重装保留逻辑设备身份，应另行评审设备物理身份、授权证明和唯一约束作用域；不能仅删除唯一约束。
+- 撤销设备不得删除其历史 events、recording_segments 或 legal-hold 证据。
+- 在撤销 API 和 Android 稳定 installation ID 完成前，现场测试应限定为同一安装实例；换机/重装必须由受控数据库运维流程处理，不得把手工 SQL 当成产品能力。
 
 ## 3. 当前 Edge PostgreSQL 表
 
