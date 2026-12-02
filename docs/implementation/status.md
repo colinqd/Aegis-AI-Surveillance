@@ -216,7 +216,7 @@ This dated addendum supersedes earlier checklist statements in this historical s
 
 ### Current GitHub snapshot
 - Reviewed branch: feat/android-nas-device-enrollment.
-- Reviewed branch head at baseline creation: 9580b1915323d2e2a7a0ca56c2eab538dcaa75af.
+- Source snapshot at the start of the three-point operational review (remote branch HEAD before these corrective documentation commits): `733dc0616bee04ea48a6751af29a6889ed828d01`. This is a fixed review snapshot, not a claim that the branch remains at this SHA; use PR #2 for the live HEAD.
 - PR #2 targets feat/init-011-014-edge-api and remains open/unmerged.
 - Android CI run 46784423864 passed and produced Debug APK artifact 15557254378.
 - Edge API CI run 46784423797 passed.
@@ -240,3 +240,25 @@ This dated addendum supersedes earlier checklist statements in this historical s
 - live NAS deployment, operational monitoring and independent database/media restore drills.
 
 For current release sequencing, use [08 — Roadmap and Acceptance](../baseline/08-roadmap-and-acceptance.md).
+
+
+### Critical operational blockers — reviewed 2026-12-02
+
+#### Outbox Publisher runtime is not deployed
+- `outbox_worker.py` contains a worker entry point, but the Edge Dockerfile CMD starts only Uvicorn.
+- `deploy/nas/docker-compose.edge.yml` currently defines only `postgres` and `edge-api`; it does not define an `outbox-worker` service or inject MQTT connection settings.
+- Under the committed Compose deployment, event rows can be committed with `outbox_events.status=pending`, but the Publisher does not run. Without a worker claim, `attempts` remains unchanged and `published_at` remains null.
+- There is no dedicated outbox pending-age/dead-row alert in the current deployment definition.
+- Status: Outbox persistence implemented; Publisher runtime deployment and operational monitoring NOT IMPLEMENTED / NOT VERIFIED. Phase F0 must precede Central event-consumer integration acceptance.
+
+#### Device revoke and token rotation APIs are absent
+- `routers/devices.py` currently exposes only enrollment and heartbeat routes.
+- The Device model has `revoked` and `token_expires_at` fields, and authentication rejects a revoked/expired credential, but no device revoke route or token rotation route is exposed.
+- Site User revoke is not a substitute for Device revoke.
+- Android currently calls `UUID.randomUUID()` inside each `NasDeviceEnrollmentClient.enroll()` invocation. This is not a stable installation ID. Repeated enrollment can create multiple device identities; the global unique constraint mainly prevents reusing the exact same device_code, but it does not automatically revoke an older device row or token.
+- Status: Device credential enforcement fields exist; device inventory/revocation, stable installation identity, token rotation and re-enrollment recovery NOT IMPLEMENTED. Close Phase B Gate 0 before reinstall/replacement or repeatable long-duration field tests. A same-install smoke test may proceed without reinstalling or resetting app data.
+
+#### Review-head bookkeeping
+- The reviewed branch snapshot above is fixed to the remote HEAD observed before these corrections.
+- Documentation correction commits advance the branch HEAD. Do not copy the fixed review SHA into a “current HEAD” field; query the branch/PR head for live state.
+- Latest CI evidence remains run 46784423864 (Android) and 46784423797 (Edge API) for code commit f70a8f37b2ed3f51801f897996e63a675ef1b881. Those runs do not validate the new documentation or close the operational blockers.
