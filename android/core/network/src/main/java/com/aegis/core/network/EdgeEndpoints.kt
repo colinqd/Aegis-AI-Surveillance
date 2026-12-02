@@ -6,6 +6,9 @@ object EdgeEndpoints {
 
     fun events(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/v1/events"
 
+    fun recording(baseUrl: String, siteId: String, deviceId: String, segmentId: String): String =
+        "${baseUrl.trimEnd('/')}/api/v1/sites/$siteId/devices/$deviceId/recordings/$segmentId"
+
     fun ptzCommandTopic(siteId: String, deviceId: String): String =
         "aegis/v1/$siteId/$deviceId/ptz/cmd"
 

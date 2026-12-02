@@ -240,3 +240,61 @@ This dated addendum supersedes earlier checklist statements in this historical s
 - live NAS deployment, operational monitoring and independent database/media restore drills.
 
 For current release sequencing, use [08 — Roadmap and Acceptance](../baseline/08-roadmap-and-acceptance.md).
+
+
+---
+
+## Phase A acceptance — 2026-12-02
+
+Physical-device and live-stack validation performed against a local staging site
+(`test-site-01`) on a Xiaomi M2012K10C (Android 13). These are field-verification results for
+Phase A only; they do not constitute production acceptance.
+
+### A1 — TLS trust chain (field verified)
+
+- The certificate chain terminates at the CA bundled in the debug resources
+  (`CN=Caddy Local Authority - 2026 ECC Root`, `492E82B7…`). The server presents leaf plus
+  intermediate only, which is the expected TLS behaviour.
+- Device enrollment succeeded on hardware, so the historical
+  `CertPathValidatorException: Trust anchor for certification path not found` is resolved. It
+  was caused by an APK older than the CA-fix commit, not by an incorrect CA bundle.
+- Edge created the device record with the granted `site_id`; the device token is stored under
+  Android Keystore protection.
+- No enrollment code, device token, or `Bearer` value appeared in `logcat`.
+- The release network security config trusts system CAs only and does not reference the debug CA.
+
+### A2 — Single-segment upload closure (field verified)
+
+- CameraX recorded 45-second H.264/MP4 segments; segment file, JSON sidecar and PostgreSQL index
+  row agreed on `segment_id`, byte size and SHA-256.
+- The Room queue reached `UPLOADED` on the first attempt for every segment (`attemptCount=0`).
+
+### A3 — Resilience (verified)
+
+- **Server unreachable:** uploads were classified as retryable (`nas_upload_retry_scheduled`,
+  `SocketTimeoutException`), local files were retained, and queued segments uploaded
+  automatically once the endpoint returned.
+- **Process restart:** force-stopping the app with a pending queue and relaunching it resumed and
+  completed the uploads.
+- **Idempotency:** an identical re-upload returned success without creating a second index row or
+  file; a mismatched digest was rejected with `409`.
+
+### Defects fixed in this change
+
+- **Orphaned segments were permanently uncollectable.** A job that failed because its local media
+  file was missing stayed `FAILED`, and `FAILED` protects its segment from retention, so the
+  orphaned row and job outlived their evidence forever. Such jobs are now `MISSING_LOCAL_FILE`
+  and their segment is `ERROR`. A present but truncated file stays `FAILED` so its evidence is
+  retained.
+- **A permanent server rejection looked like a transient network error.** When Edge rejects an
+  upload before consuming the body and closes the connection, the client observes a write
+  `IOException` rather than a status, and retried up to 12 times. The worker now reconciles
+  through the new `GET /api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}` and
+  retries only when Edge has no index row for the segment.
+
+### Still open for Phase A
+
+- Live NAS deployment, public DNS/ACME or internal CA issuance, and the restore drill on real
+  hardware.
+- Real Wi-Fi/data loss on the device itself. The outage above was simulated by stopping the
+  reverse proxy so that `adb` connectivity survived.

@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
             "例如：https://nas.example.com",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         ).apply {
-            setText("https://192.168.110.228:9443")
+            setText(BuildConfig.DEFAULT_EDGE_BASE_URL)
         }
         siteIdInput = addInput(
             enrollmentSection,
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
             "例如：test-site-01",
             InputType.TYPE_CLASS_TEXT
         ).apply {
-            setText("test-site-01")
+            setText(BuildConfig.DEFAULT_SITE_ID)
         }
         enrollmentCodeInput = addInput(
             enrollmentSection,

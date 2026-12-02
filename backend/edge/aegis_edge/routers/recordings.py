@@ -293,6 +293,32 @@ def link_event_recordings(
     }
 
 
+@router.get("/{segment_id}")
+def get_recording(
+    site_id: str,
+    device_id: str,
+    segment_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    """Return one indexed recording.
+
+    Clients use this to reconcile an upload whose HTTP exchange ended without a readable
+    response, for example when the server rejected an early request and closed the
+    connection while the body was still being written.
+    """
+    if device.id != device_id or device.site_id != site_id:
+        raise HTTPException(status_code=403, detail="recording_device_scope_mismatch")
+    try:
+        uuid.UUID(segment_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_recording_identifier")
+    segment = db.get(RecordingSegment, segment_id)
+    if segment is None or segment.device_id != device_id or segment.site_id != site_id:
+        raise HTTPException(status_code=404, detail="recording_segment_not_found")
+    return _recording_summary(segment)
+
+
 @router.get("")
 def list_recordings(
     site_id: str,

@@ -17,6 +17,19 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.2.0"
+
+        // Staging endpoints are supplied at build time so that no environment value is
+        // committed to the repository. Example:
+        //   ./gradlew :app:assembleDebug \
+        //     -Paegis.edgeBaseUrl=https://192.168.110.228:9443 \
+        //     -Paegis.siteId=test-site-01
+        val defaultValue = { name: String ->
+            val raw = providers.gradleProperty(name).getOrElse("")
+            val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
+            "\"$escaped\""
+        }
+        buildConfigField("String", "DEFAULT_EDGE_BASE_URL", defaultValue("aegis.edgeBaseUrl"))
+        buildConfigField("String", "DEFAULT_SITE_ID", defaultValue("aegis.siteId"))
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

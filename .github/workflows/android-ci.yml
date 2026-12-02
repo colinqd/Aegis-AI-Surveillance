@@ -26,6 +26,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Validate TLS trust configuration
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ca=app/src/debug/res/raw/caddy_local_root.crt
+          test -f "$ca" || { echo "missing bundled debug CA at $ca"; exit 1; }
+          openssl x509 -in "$ca" -noout -text | grep -q 'CA:TRUE' \
+            || { echo "bundled debug CA is not a CA certificate"; exit 1; }
+          release_config=app/src/main/res/xml/network_security_config.xml
+          if grep -q 'src="user"' "$release_config"; then
+            echo "release network security config must not trust user-installed CAs"
+            exit 1
+          fi
+          if grep -q 'caddy_local_root' "$release_config"; then
+            echo "the debug Caddy CA must never be referenced by the release network security config"
+            exit 1
+          fi
+          echo "TLS trust configuration OK"
       - name: Assemble debug APK
         working-directory: android
         run: gradle :app:assembleDebug

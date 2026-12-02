@@ -131,6 +131,47 @@ def test_recording_upload_rejects_digest_mismatch(tmp_path, monkeypatch):
 
 
 
+def test_recording_lookup_reconciles_upload_state(tmp_path, monkeypatch):
+    """A client that never saw the upload response can reconcile through this lookup."""
+    site_id, device_id, segment_id = str(uuid4()), str(uuid4()), str(uuid4())
+    monkeypatch.setattr(
+        recordings,
+        "get_settings",
+        lambda: SimpleNamespace(recordings_dir=str(tmp_path), max_recording_bytes=1024 * 1024),
+    )
+    engine, _ = _install_test_database()
+    app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
+        id=device_id, site_id=site_id
+    )
+    payload = b"reconcile-payload"
+    auth = {"Authorization": "Bearer test-device-token", "X-Device-ID": device_id}
+    try:
+        with TestClient(app) as client:
+            url = f"/api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}"
+            upload = client.put(url, content=payload, headers=_headers(device_id, segment_id, payload))
+            assert upload.status_code == 201
+
+            found = client.get(url, headers=auth)
+            assert found.status_code == 200
+            body = found.json()
+            assert body["segment_id"] == segment_id
+            assert body["sha256"] == hashlib.sha256(payload).hexdigest()
+            assert body["size_bytes"] == len(payload)
+
+            missing = client.get(
+                f"/api/v1/sites/{site_id}/devices/{device_id}/recordings/{uuid4()}", headers=auth
+            )
+            assert missing.status_code == 404
+
+            foreign = client.get(
+                f"/api/v1/sites/{site_id}/devices/{uuid4()}/recordings/{segment_id}", headers=auth
+            )
+            assert foreign.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
 def test_recording_upload_returns_507_when_nas_reserve_is_exhausted(tmp_path, monkeypatch):
     site_id, device_id, segment_id = str(uuid4()), str(uuid4()), str(uuid4())
     monkeypatch.setattr(
