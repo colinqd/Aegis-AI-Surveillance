@@ -40,6 +40,25 @@ Enrollment 请求字段：
 
 Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像/PTZ 状态。设备状态不健康时仍需如实上报，不能将“API 接受”解释为摄像头正常。
 
+### 设备凭证生命周期接口缺口（当前未实现）
+
+当前 `routers/devices.py` 只有 `POST /enroll` 和 `POST /{device_id}/heartbeat`。以下是 Phase B 之前必须实现的目标 API，**不是当前可调用接口**：
+
+| 方法 | 目标路径 | 身份 | 作用 |
+|---|---|---|---|
+| GET | /api/v1/admin/sites/{site_id}/devices | Site User: site_admin | 查询本站设备及 active/revoked/expiry/last_seen 状态 |
+| POST | /api/v1/admin/sites/{site_id}/devices/{device_id}/revoke | Site User: site_admin | 撤销设备，要求 reason，写入审计 |
+| POST | /api/v1/devices/{device_id}/token/rotate | 现有有效 Device Token | 设备自助轮换 Token |
+
+接口要求：
+- Device revoke 必须校验 site scope 和 site_admin；跨站点设备 ID 返回 403/404，不泄露其他站点存在性。
+- 撤销应原子置 revoked 状态并记录操作者、原因、时间；现有 authenticate_device 应立即拒绝后续 heartbeat/event/recording 请求。
+- 设备撤销不删除 Device、Event、RecordingSegment、Legal Hold 或审计历史。
+- Token rotate 必须验证当前 Token 与 device_id 绑定，成功后新 Token 只返回一次并更新过期时间；旧 Token 应在定义清晰的过渡策略后失效。
+- 轮换必须考虑“服务端完成更新、响应在网络中丢失”的恢复场景。实现时应采用两阶段确认或短暂重叠有效期等可恢复方案，并明确旧 Token 最终失效边界；不能简单地原子覆盖唯一 hash 后让客户端永久丢失凭证。
+- 管理员撤销是设备丢失、卸载重装或旧 Token 无法使用时的恢复路径；管理员随后创建新 Grant，由新安装身份重新注册。
+
+
 ## 4. 事件 API
 
 | 方法 | 路径 | 身份 | 约束 |
@@ -196,7 +215,7 @@ TRACK/MANUAL 必须包含两个角度。接收端拒绝额外字段、NaN/Infini
 
 ## 11. 当前接口缺口
 
-- 设备 Token 正式撤销/轮换 API；
+- 设备查询/管理列表、Site Admin 撤销 API、设备自助 Token 轮换及丢失响应恢复协议（Phase B 前置）；
 - 注册码管理 API、速率限制和审计；
 - 统一 OpenAPI 快照、契约测试和 SDK 生成；
 - Central 站点注册、Edge 信任和策略分发 API；
