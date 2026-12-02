@@ -180,7 +180,7 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 
 
 ## 8. MQTT 基线
-当前 Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic helper 当前定义：
+Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic：
 - aegis/v1/{site_id}/{device_id}/ptz/cmd
 - aegis/v1/{site_id}/{device_id}/ptz/state
 
@@ -195,7 +195,24 @@ PTZ JSON Schema 位于 shared/mqtt-schemas/ptz-command.schema.json，字段包�
 
 TRACK/MANUAL 必须包含两个角度。接收端拒绝额外字段、NaN/Infinity、越界值和过期指令；执行器仍需施加 slew limit 和 deadman。MQTT ACL 必须限定 site/device 范围，禁止匿名全局写入。
 
-注意：当前 PTZ helper 和 Schema 已存在，但 ESP32 固件当前为串口台架实现，MQTT Transport 尚未启用。
+### 8.1 当前实现：HTTPS 权威 + MQTT 镜像
+
+命令的权威路径仍是 HTTPS：命令落库后由执行器轮询取走，数据库是唯一事实来源。MQTT 是
+**附加的推送镜像**，发布到上面两个 Topic，供仪表盘或低延迟消费者订阅。
+
+- 仅在配置 `AEGIS_MQTT_HOST` 时启用；未配置时为空操作（`NullTransport`），行为与之前完全一致。
+- 相关变量：`AEGIS_MQTT_HOST`、`AEGIS_MQTT_PORT`（默认 1883；提供 `AEGIS_MQTT_CA_FILE` 时为 8883 并启用 TLS）、
+  `AEGIS_MQTT_USERNAME`/`AEGIS_MQTT_PASSWORD`、`AEGIS_MQTT_PREFIX`（默认 `aegis/v1`）。
+- **发布失败绝不影响请求**：命令此时已提交，Broker 故障只会丢一条镜像消息，权威投递仍由轮询完成。
+- 重复命令不重复镜像；命令 Topic 中的 `{device_id}` 是**执行器**，不是发起命令的控制器。
+- 连接懒建立，首次发布失败会把该进程的镜像整体禁用并记录一条警告，不会反复重试拖慢请求。
+
+`ptz/cmd` 的 payload 与 Schema 一致（不出现 null 字段）；`ptz/state` 的 payload 为
+`device_id`、`command_id`、`mode`、`pan_deg`、`tilt_deg`、`status`、`reported_at`。
+
+**ESP32 固件仍使用 HTTPS 轮询**，尚未实现 MQTT 客户端；Topic 已就绪，迁移时执行器改为订阅
+`ptz/cmd` 即可，无需改动 Edge。
+
 
 ## 9. Outbox 投递语义
 

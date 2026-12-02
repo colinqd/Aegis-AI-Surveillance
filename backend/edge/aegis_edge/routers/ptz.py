@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from aegis_edge import ptz_transport
 from aegis_edge.db import get_db
 from aegis_edge.models import Device, PtzCommand, PtzExecutor, PtzState
 from aegis_edge.schemas import (
@@ -105,6 +106,8 @@ def create_command(
     )
     db.add(issued)
     db.commit()
+    # Mirror after commit: the database is authoritative, MQTT is a best-effort push.
+    ptz_transport.publish_safely(ptz_transport.get_transport().publish_command, issued)
     return issued, False
 
 
@@ -193,6 +196,7 @@ def report_state(
     state.status = payload.status
     state.reported_at = now
     db.commit()
+    ptz_transport.publish_safely(ptz_transport.get_transport().publish_state, state)
     return PtzStateResponse(
         device_id=device_id,
         command_id=state.command_id,

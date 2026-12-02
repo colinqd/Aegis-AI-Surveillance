@@ -563,6 +563,46 @@ mount only moved when an operator dragged a slider.
   tracking; the runtime evidence above came from the debug hook.
 
 
+---
+
+## PTZ over MQTT — 2026-12-02
+
+The PTZ channel was HTTPS-poll-only, so a consumer could only observe state by polling, and the
+topics defined in the baseline existed as helpers with nothing publishing to them.
+
+### Implemented
+
+- `mqtt_topics.py`: the single place that builds `aegis/v1/{site}/{device}/ptz/cmd|state`, so the
+  publisher, ACLs and subscribers cannot drift.
+- `ptz_transport.py`: publish-only mirror with three properties — disabled unless
+  `AEGIS_MQTT_HOST` is set, lazy connect so startup never blocks on a broker, and a
+  `publish_safely` wrapper so a broker outage can never fail a request whose command is already
+  committed.
+- Hooks after commit in `create_command` and `report_state`; duplicate commands are not mirrored
+  twice, and the command topic addresses the **executor**, not the controller that issued it.
+- Payload builders emit schema-shaped JSON: absent fields stay absent rather than becoming null.
+
+**HTTPS remains authoritative.** MQTT is an additive push mirror; the executor still fetches
+commands by polling, so losing the broker loses nothing but the mirror.
+
+### Verified
+
+- 6 new backend tests (65 total): topic layout and custom prefix, command and state mirrored with
+  correct addressing, HOME carrying no angles, no double mirror on a duplicate, a raising
+  transport not failing the request, and the no-op when unconfigured.
+- Against a **real broker** (`amqtt` on 127.0.0.1:18830), `deploy/nas/mqtt-ptz-acceptance.py`
+  issued `MANUAL 120/70` and received it on
+  `aegis/v1/test-site-01/86c68f4d…/ptz/cmd` with a payload carrying exactly the schema fields.
+- A state report arrived on the matching `/ptz/state` topic with `status="applied"`.
+
+### Not implemented
+
+- The ESP32 firmware has no MQTT client; it keeps polling HTTPS. The topics are ready, so moving
+  the executor to subscriptions needs no Edge change.
+- Broker deployment (TLS, ACLs) is unchanged from the baseline and out of scope here.
+
+
+
 
 
 
