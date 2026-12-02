@@ -376,9 +376,22 @@ only ever show an empty event timeline. This change closes that gap.
 
 ### Not verified
 
-- A **physical ESP32** has not been used: no hardware and no PlatformIO toolchain are available
-  here. The firmware still speaks only the serial bench protocol; the network transport and
-  slew/deadman implementation on the device remain to be written and qualified.
+- A **physical ESP32** has not been used: no hardware is available here. The firmware now
+  implements the network transport and compiles (see below), but the servo loop, HTTPS
+  transport, slew behaviour, deadman and Home return are unqualified on a real device.
 - MQTT transport for PTZ is still unimplemented; the channel above is HTTPS.
+
+### Firmware network transport — 2026-12-02
+
+- Added `src/ptz_client.h`: HTTPS polling of the Edge command channel with keep-alive, plus
+  state reporting. It **fails closed** when the CA or device identity is absent instead of
+  falling back to an unverified connection.
+- Serial bench and network transports now share one `applyCommand` path, so range checks, TTL
+  bounds and mode semantics cannot drift between them.
+- Configuration is build-flag only; `config.h` keeps empty defaults so no credential is
+  committed, and `firmware-ci.yml` asserts those guards and the TLS fail-closed behaviour.
+- Build verified locally with PlatformIO against board `esp32dev`: `firmware.bin` 1,116,288
+  bytes, RAM 15.9 %, flash 84.2 %.
+
 
 
