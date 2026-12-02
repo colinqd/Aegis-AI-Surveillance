@@ -298,3 +298,45 @@ Phase A only; they do not constitute production acceptance.
   hardware.
 - Real Wi-Fi/data loss on the device itself. The outage above was simulated by stopping the
   reverse proxy so that `adb` connectivity survived.
+
+
+---
+
+## Device telemetry and event pipeline — 2026-12-02
+
+The device side previously had URL helpers but never called them, so Edge and the console could
+only ever show an empty event timeline. This change closes that gap.
+
+### Implemented
+
+- **Heartbeat reporting** (`HeartbeatWorker`, 15-minute periodic plus one-shot on service
+  start). Reports battery, temperature, network transport, and the live camera/recording/AI/PTZ
+  state. A component reports `ok` only while it is actually running in this process, so an
+  unhealthy device reports honestly instead of showing a stale `ok`.
+- **Event synchronisation** (`EventSyncWorker`). Pushes locally detected events with
+  `Idempotency-Key = event_id`; transient failures stay pending, permanent rejections are
+  marked failed so they stop consuming the queue.
+- **Local event model** extended with `ended_at`, `confidence`, `model_id` and `model_version`
+  so the Edge contract is a direct mapping. Room schema version 4 with a non-destructive
+  `3 -> 4` migration.
+- **Motion event source** (`MotionAnalyzer`). Downsampled luminance frame differencing over the
+  CameraX analysis stream, normalised to a 0..1 score, with a one-event-per-minute cooldown and
+  a recording-protection window. Analysis runs on its own executor so it can never delay
+  segment hashing, and every analysis failure is swallowed so recording is unaffected.
+
+### Verified on hardware
+
+- `heartbeat_accepted network=wifi camera=ok recording=ok`; Edge recorded
+  `device_heartbeats` rows with real battery (92%) and `devices.last_seen_at` advanced.
+- An event round-tripped device -> Edge: `events` row carried `confidence=0.42`,
+  `model_id=camera-frame-difference`, `model_version=v1` and its metadata.
+- The outbox payload contained only allowlisted summary fields; the non-allowlisted
+  `source` key was stripped, confirming the privacy filter runs on real traffic.
+
+### Not yet verified
+
+- A **real motion trigger** has not been observed: the test device pointed at a static scene
+  stayed below the threshold. The analyser is unit-tested (6 tests) and the analysis stream
+  binds without error, but the live trigger belongs to the Phase B soak.
+- AI status is reported as `disabled`; no model is loaded yet.
+

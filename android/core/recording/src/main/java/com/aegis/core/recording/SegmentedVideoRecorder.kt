@@ -8,6 +8,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -47,12 +49,17 @@ class SegmentedVideoRecorder(
     private val lifecycleOwner: LifecycleOwner,
     private val policy: RecordingPolicy = RecordingPolicy(),
     private val onSegmentFinalized: (FinalizedSegment) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    /** Receives a normalised motion score when the analysis stream sees visible change. */
+    private val onMotionDetected: ((Double) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = ContextCompat.getMainExecutor(appContext)
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    // Analysis runs on its own thread so frame differencing can never delay segment hashing.
+    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val motionAnalyzer = MotionAnalyzer()
     private val stopping = AtomicBoolean(false)
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -86,8 +93,18 @@ class SegmentedVideoRecorder(
                     .setTargetVideoEncodingBitRate(policy.targetBitrate)
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
+                // The analysis stream is only bound when a consumer wants motion signals.
+                // KEEP_ONLY_LATEST keeps detection at the newest frame instead of queueing.
+                val analysis = if (onMotionDetected != null) {
+                    ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { it.setAnalyzer(analysisExecutor) { image -> analyzeFrame(image) } }
+                } else {
+                    null
+                }
                 provider.unbindAll()
-                bindCamera(provider, capture)
+                bindCamera(provider, capture, analysis)
                 videoCapture = capture
                 startNextSegment()
                 scheduleStorageChecks()
@@ -100,13 +117,48 @@ class SegmentedVideoRecorder(
     @SuppressLint("MissingPermission")
     private fun bindCamera(
         provider: ProcessCameraProvider,
-        capture: VideoCapture<Recorder>
+        capture: VideoCapture<Recorder>,
+        analysis: ImageAnalysis?
     ) {
-        provider.bindToLifecycle(
-            lifecycleOwner,
-            CameraSelector.DEFAULT_BACK_CAMERA,
-            capture
-        )
+        if (analysis == null) {
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                capture
+            )
+        } else {
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                capture,
+                analysis
+            )
+        }
+    }
+
+    /**
+     * Downsamples the luma plane and reports a motion score.
+     *
+     * Any failure here is swallowed on purpose: motion detection is a best-effort signal and
+     * must never interrupt recording.
+     */
+    private fun analyzeFrame(image: ImageProxy) {
+        try {
+            val plane = image.planes.firstOrNull() ?: return
+            val buffer = plane.buffer
+            val bytes = ByteArray(buffer.remaining())
+            buffer.get(bytes)
+            val score = motionAnalyzer.analyze(
+                bytes, image.width, image.height, plane.rowStride, plane.pixelStride
+            )
+            if (score != null && score >= MotionAnalyzer.MOTION_THRESHOLD) {
+                mainHandler.post { onMotionDetected?.invoke(score) }
+            }
+        } catch (error: Exception) {
+            // Deliberately ignored; see the method contract.
+        } finally {
+            image.close()
+        }
     }
 
     fun stop() {
@@ -121,6 +173,8 @@ class SegmentedVideoRecorder(
         videoCapture?.let { cameraProvider?.unbind(it) }
         videoCapture = null
         cameraProvider = null
+        motionAnalyzer.reset()
+        analysisExecutor.shutdown()
         if (recording == null) ioExecutor.shutdown()
     }
 

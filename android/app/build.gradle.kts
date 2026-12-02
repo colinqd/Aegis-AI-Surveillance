@@ -43,6 +43,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.room:room-runtime:2.6.1")
     implementation(project(":core:camera"))
     implementation(project(":core:ai"))
     implementation(project(":core:recording"))

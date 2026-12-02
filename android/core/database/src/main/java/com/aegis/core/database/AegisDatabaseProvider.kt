@@ -16,7 +16,7 @@ object AegisDatabaseProvider {
                 AegisDatabase::class.java,
                 "aegis-local.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
                 .also { instance = it }
         }
@@ -67,8 +67,7 @@ object AegisDatabaseProvider {
         }
     }
 
-    private val MIGRATION_2_3 = object : Migration(2, 3) {
-        override fun migrate(db: SupportSQLiteDatabase) {
+    private val MIGRATION_2_3 = object : Migration(2, 3) {        override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS recording_upload_jobs (
@@ -85,6 +84,16 @@ object AegisDatabaseProvider {
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_upload_jobs_state_createdAtEpochMs ON recording_upload_jobs(state, createdAtEpochMs)")
             db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_upload_jobs_nextAttemptAtEpochMs ON recording_upload_jobs(nextAttemptAtEpochMs)")
+        }
+    }
+
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Detector fields are nullable so that existing rows stay valid.
+            db.execSQL("ALTER TABLE local_events ADD COLUMN endedAtEpochMs INTEGER")
+            db.execSQL("ALTER TABLE local_events ADD COLUMN confidence REAL")
+            db.execSQL("ALTER TABLE local_events ADD COLUMN modelId TEXT")
+            db.execSQL("ALTER TABLE local_events ADD COLUMN modelVersion TEXT")
         }
     }
 }

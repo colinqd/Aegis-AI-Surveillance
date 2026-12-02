@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.aegis.core.network.DeviceSyncScheduler
 import com.aegis.core.network.NasDeviceEnrollmentClient
 import com.aegis.core.network.NasSyncConfig
 import com.aegis.core.network.NasSyncConfigStore
@@ -247,6 +248,8 @@ class MainActivity : ComponentActivity() {
                 // WAITING_CONFIG rows are already eligible in RecordingUploadDao.due().
                 // Enqueueing the worker now resumes all existing local recording jobs.
                 NasSyncScheduler.enqueue(applicationContext)
+                DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
+                DeviceSyncScheduler.enqueueEventSync(applicationContext)
                 renderNasConfiguration(config)
                 nasStatusView.text = if (enrollment.siteId.equals(siteId, ignoreCase = true)) {
                     "设备注册成功。已有录像上传任务已加入同步队列。"
