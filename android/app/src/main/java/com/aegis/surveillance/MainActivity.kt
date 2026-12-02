@@ -21,6 +21,8 @@ import com.aegis.core.network.NasDeviceEnrollmentClient
 import com.aegis.core.network.NasSyncConfig
 import com.aegis.core.network.NasSyncConfigStore
 import com.aegis.core.network.NasSyncScheduler
+import com.aegis.core.network.PtzCommandClient
+import com.aegis.core.network.PtzMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +41,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var enrollmentCodeInput: EditText
     private lateinit var registerButton: Button
     private lateinit var syncNowButton: Button
+    private lateinit var panDegreesInput: EditText
+    private lateinit var tiltDegreesInput: EditText
+    private lateinit var ptzStatusView: TextView
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -152,6 +157,52 @@ class MainActivity : ComponentActivity() {
             }
         }
         configuredSection.addView(syncNowButton, matchWidth())
+
+        configuredSection.addView(TextView(this).apply {
+            text = "云台控制"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(20), 0, dp(4))
+        }, matchWidth())
+
+        ptzStatusView = TextView(this).apply {
+            text = "命令通过 Edge 控制通道下发，受 TTL 约束。"
+            textSize = 13f
+            setPadding(0, 0, 0, dp(8))
+        }
+        configuredSection.addView(ptzStatusView, matchWidth())
+
+        panDegreesInput = addInput(
+            configuredSection,
+            "Pan 角度（8-172）",
+            "例如：90",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setText("90") }
+        tiltDegreesInput = addInput(
+            configuredSection,
+            "Tilt 角度（35-145）",
+            "例如：90",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setText("90") }
+
+        val ptzRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        ptzRow.addView(Button(this).apply {
+            text = "应用角度"
+            setOnClickListener { sendPtzCommand(PtzMode.MANUAL) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        ptzRow.addView(Button(this).apply {
+            text = "回 Home"
+            setOnClickListener { sendPtzCommand(PtzMode.HOME) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        ptzRow.addView(Button(this).apply {
+            text = "停止"
+            setOnClickListener { sendPtzCommand(PtzMode.STOP) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        configuredSection.addView(ptzRow, matchWidth())
+
         page.addView(configuredSection, matchWidth())
 
         val scroll = ScrollView(this)
@@ -261,6 +312,39 @@ class MainActivity : ComponentActivity() {
                 nasStatusView.text = "设备注册失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 registerButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun sendPtzCommand(mode: PtzMode) {
+        val config = NasSyncConfigStore.load(applicationContext)
+        if (config == null) {
+            ptzStatusView.text = "尚未完成设备注册，无法下发云台命令。"
+            return
+        }
+
+        val pan = panDegreesInput.text.toString().trim().toFloatOrNull()
+        val tilt = tiltDegreesInput.text.toString().trim().toFloatOrNull()
+        if (mode == PtzMode.MANUAL && (pan == null || tilt == null)) {
+            ptzStatusView.text = "请填写有效的 Pan 与 Tilt 角度。"
+            return
+        }
+
+        ptzStatusView.text = "正在下发云台命令……"
+        activityScope.launch {
+            try {
+                val result = PtzCommandClient.issue(
+                    config = config,
+                    mode = mode,
+                    panDegrees = if (mode == PtzMode.MANUAL || mode == PtzMode.TRACK) pan else null,
+                    tiltDegrees = if (mode == PtzMode.MANUAL || mode == PtzMode.TRACK) tilt else null
+                )
+                ptzStatusView.text = buildString {
+                    append("已下发 ${mode.name} 命令。")
+                    if (result.duplicate) append("（重复命令，未重复创建）")
+                }
+            } catch (error: Exception) {
+                ptzStatusView.text = "云台命令失败：${error.message ?: error.javaClass.simpleName}"
             }
         }
     }

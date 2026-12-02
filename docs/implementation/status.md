@@ -421,5 +421,37 @@ so an operator could not see or move the mount from the console.
   recorded `ptz_command_issued` with the actor role, mode and targets.
 
 
+---
+
+## Android PTZ controller — 2026-12-02
+
+The Android app could compute a tracking target but had no way to send it, so only the console
+could move the mount.
+
+### Implemented
+
+- **`PtzCommandClient`** (`core:network`) issues MANUAL/HOME/STOP through the device-scoped
+  Edge channel using the device bearer token.
+- **Target validation** is a pure function: non-finite angles, out-of-range pan (8–172) or
+  tilt (35–145), and an out-of-range TTL are rejected before any request is made. These bounds
+  fail fast with an actionable message; they are not the safety mechanism — the executor still
+  clamps travel, applies slew limits and enforces its deadman.
+- **App UI**: Pan and Tilt inputs plus Apply / Home / Stop buttons in the registered section.
+
+### Verified
+
+- 6 new unit tests (17 Android total) cover the endpoint contract, accepted and rejected angle
+  ranges, non-finite input and the TTL window.
+- On hardware, the app issued `MANUAL` from its own screen and Edge logged
+  `POST /api/v1/sites/test-site-01/devices/{device_id}/ptz/commands 201 Created` with the
+  command stored as `pending`, `valid_for_ms=800`.
+
+### Not verified
+
+- The physical ESP32 executor is still unqualified; the same command path is exercised by
+  `deploy/nas/ptz-simulator.py`.
+
+
+
 
 
