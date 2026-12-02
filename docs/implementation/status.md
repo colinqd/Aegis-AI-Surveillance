@@ -452,6 +452,38 @@ could move the mount.
   `deploy/nas/ptz-simulator.py`.
 
 
+---
+
+## Firmware safety logic on the host — 2026-12-02
+
+The safety rules were previously only proven by a Python reimplementation in the simulator,
+which could drift from the firmware.
+
+### Implemented
+
+- Extracted the state machine into `include/ptz_control.h` with **no Arduino dependency**, so
+  the exact code that runs on the device compiles and executes on the host.
+  `main.cpp` now delegates to it; both the serial bench and the HTTPS transport share one
+  `applyCommand`.
+- Added `[env:native]` and a Unity suite under `test/test_ptz_control/`.
+
+### Verified
+
+- `pio test -e native -d firmware/esp32-ptz` → **10 test cases, 10 succeeded**: command
+  acceptance, TTL bounds (0 and >1000 ms), out-of-range and non-finite targets, STOP holding
+  position, tracker expiry then grace period then Home return, the manual deadman, slew-rate
+  capping (0.4° per 20 ms at 20 °/s), no overshoot, and Home completion.
+- `pio run -e esp32dev` still succeeds: `firmware.bin` 1,103,799 bytes, RAM 15.9 %,
+  flash 84.2 %.
+- CI now runs both the target build and the host tests.
+
+### Not verified
+
+- Mechanics and electrical behaviour remain unqualified: no hardware is available. Host tests
+  prove the state machine, not the servo, the supply or the mechanical travel.
+
+
+
 
 
 

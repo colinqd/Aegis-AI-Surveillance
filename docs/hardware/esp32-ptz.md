@@ -81,10 +81,23 @@ stale target; the executor re-checks the deadline before acting.
 The firmware compiles for `esp32dev` (PlatformIO, `esp32dev` board, Arduino framework):
 `firmware.bin` about 1.1 MB, RAM 15.9 %, flash 84.2 %. CI runs the same build.
 
+The safety rules (`include/ptz_control.h`) have **no Arduino dependency on purpose**, so the
+exact code that runs on the device is compiled and executed by a host test suite:
+
+```bash
+pio test -e native -d firmware/esp32-ptz
+```
+
+10 host tests cover command acceptance and refusal, TTL bounds, non-finite and out-of-range
+targets, STOP holding position, tracker expiry followed by the grace period and Home return,
+the manual deadman, slew-rate capping and Home completion. CI runs this too.
+
 It has **not** run on hardware. The servo loop, the HTTPS transport, slew behaviour, the
-deadman and the Home return are all unqualified on a real device. In the meantime the control
+deadman and the Home return are all unqualified on a real device; the host tests prove the
+state machine, not the mechanics or the electrical behaviour. In the meantime the control
 loop is exercised by `deploy/nas/ptz-simulator.py`, which speaks the same Edge contract and
 applies the same safety rules.
+
 
 
 ## Bench test sequence
