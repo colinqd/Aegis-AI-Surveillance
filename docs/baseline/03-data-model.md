@@ -55,7 +55,7 @@ Aegis 按数据所有权分为三层：
 | devices | site、device_code、名称、平台、版本、能力、Token 摘要、期限、吊销、last_seen | 设备身份 |
 | device_heartbeats | 设备状态、电量、温度、网络、相机、AI、录像、PTZ 状态 | 设备健康 |
 | events | site/device、幂等键、类型、严重级别、置信度、时间、模型版本、本地 metadata | 事件主记录 |
-| outbox_events | event_id、过滤后 payload、状态、attempts、lease、published_at、last_error | 可靠异步发布 |
+| outbox_events | event_id、过滤后 payload、状态、attempts、lease、published_at、last_error | 持久化待发布队列；实际发送取决于 Outbox Worker 是否部署运行 |
 | recording_segments | site/device、时间、相对路径、大小、SHA-256、codec、状态、保护、retention、trash、完整性 | NAS 录像索引 |
 | event_recording_segments | event_id、segment_id、linked_at | 事件与证据关联 |
 | recording_retention_audit | 段、站点/设备、动作、原路径、trash 路径、详情 | 删除/保留审计 |
