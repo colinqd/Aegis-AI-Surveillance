@@ -107,6 +107,7 @@ object PtzCommandClient {
                 val suffix = if (friendly.isBlank()) "" else "：$friendly"
                 throw IllegalStateException("云台命令被拒绝（HTTP ${response.code}）$suffix")
             }
+            AegisRuntimeStatus.ptzActive = true
             val json = JSONObject(body)
             PtzCommandResult(
                 commandId = json.optString("command_id").ifBlank { commandId },

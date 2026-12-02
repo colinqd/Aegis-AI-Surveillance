@@ -602,6 +602,60 @@ commands by polling, so losing the broker loses nothing but the mirror.
 - Broker deployment (TLS, ACLs) is unchanged from the baseline and out of scope here.
 
 
+---
+
+## On-device object detection — 2026-12-02
+
+`ai_status` was always `disabled` and events could only say "something moved". A person standing
+still produces almost no pixel change yet still matters, so frame differencing alone was the
+weakest part of the event pipeline.
+
+### Implemented
+
+- **Model**: EfficientDet-Lite0 (TFLite Task Library, COCO classes, 4.5 MB) shipped as an app
+  asset with its provenance and licence recorded in `android/app/src/main/assets/README.md`.
+  Bundled rather than downloaded so detection works offline and cannot change under a running
+  installation.
+- **`AegisObjectDetector`**: loads the asset, runs inference, maps boxes to normalised
+  coordinates. Returns null (and logs `ai_model_missing`) when the asset is absent, so a missing
+  model degrades the product instead of breaking it.
+- **`DetectionPolicy`**: pure selection rules — label allow-list (`person`), confidence floor,
+  and a minimum box area so a two-pixel false positive cannot steer the mount. Eventing and
+  tracking both go through this one definition.
+- **Pipeline**: detection runs inside the existing analysis stream, throttled to 500 ms and
+  sharing the analysis executor, so a slow pass drops frames instead of delaying recording.
+- **Events**: a detection produces `<label>_detected` with `object_class`, `bounding_box`,
+  confidence and `model_id=efficientdet-lite0`, on a 60 s cooldown (detection samples
+  continuously, so without it one person would become ~2 events per second).
+- **Tracking**: when following is enabled, an identified object's box centre feeds the same
+  `TrackingController`; an identified target is better than raw motion.
+- **Health**: `ai_status` now reports `ok` when the model loaded, and `ptz_status` reports `ok`
+  once a command has actually been accepted by Edge.
+
+### Verified
+
+- 7 new unit tests (34 in the recording module) for the selection policy: highest-confidence
+  person, ignored labels, confidence floor and its boundary, tiny-box rejection, preference for
+  a person over a more confident non-target, centre/area maths, and empty input.
+- **On the device**, the debug hook ran the real model on a portrait with a known person:
+  `debug_detection count=2 elapsed_ms=55 person:0.969,tie:0.500` — 55 ms per inference, and the
+  necktie in the image was detected too, which is a useful sign the boxes are real.
+- The resulting event reached Edge:
+  `person_detected | medium | confidence 0.96875 | model_id efficientdet-lite0`, with metadata
+  carrying `object_class: person` and the bounding box.
+- A heartbeat from the same device reported `ai_status = ok` (previously `disabled`).
+
+### Limits
+
+- The detection evidence came from a pushed test image, not from a person walking in front of
+  the live camera; the bench scene is static.
+- EfficientDet-Lite0 is a general COCO detector, not a purpose-trained surveillance model. It
+  will miss small or distant people, and nothing here measures its false-positive rate.
+- No NMS or tracking-by-identity: the policy picks the best box per sampled frame, so identity
+  can switch between frames.
+
+
+
 
 
 

@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -51,7 +52,11 @@ class SegmentedVideoRecorder(
     private val onSegmentFinalized: (FinalizedSegment) -> Unit,
     private val onError: (String) -> Unit,
     /** Receives a normalised motion score when the analysis stream sees visible change. */
-    private val onMotionReading: ((MotionReading) -> Unit)? = null
+    private val onMotionReading: ((MotionReading) -> Unit)? = null,
+    /** Runs on analysed frames, throttled; null disables AI inference entirely. */
+    private val objectDetector: AegisObjectDetector? = null,
+    /** Receives the detections of a sampled frame. */
+    private val onObjectDetected: ((List<ObjectDetection>) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,6 +65,7 @@ class SegmentedVideoRecorder(
     // Analysis runs on its own thread so frame differencing can never delay segment hashing.
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val motionAnalyzer = MotionAnalyzer()
+    private var lastDetectionAtMs = 0L
     private val stopping = AtomicBoolean(false)
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -95,7 +101,7 @@ class SegmentedVideoRecorder(
                 val capture = VideoCapture.withOutput(recorder)
                 // The analysis stream is only bound when a consumer wants motion signals.
                 // KEEP_ONLY_LATEST keeps detection at the newest frame instead of queueing.
-                val analysis = if (onMotionReading != null) {
+                val analysis = if (onMotionReading != null || objectDetector != null) {
                     ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
@@ -142,6 +148,28 @@ class SegmentedVideoRecorder(
      * Any failure here is swallowed on purpose: motion detection is a best-effort signal and
      * must never interrupt recording.
      */
+    /**
+     * Runs object detection on a sampled frame.
+     *
+     * Inference is far more expensive than frame differencing, so it is throttled and shares
+     * the analysis executor: a slow pass drops frames rather than delaying recording. Failures
+     * are swallowed for the same reason the motion path swallows them — analysis must never
+     * interrupt recording.
+     */
+    private fun runDetection(image: ImageProxy) {
+        val detector = objectDetector ?: return
+        val callback = onObjectDetected ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (lastDetectionAtMs != 0L && now - lastDetectionAtMs < DETECTION_INTERVAL_MS) return
+        lastDetectionAtMs = now
+        try {
+            val detections = detector.detect(image.toBitmap())
+            mainHandler.post { callback(detections) }
+        } catch (error: Exception) {
+            // Ignored deliberately; see the method contract.
+        }
+    }
+
     private fun analyzeFrame(image: ImageProxy) {
         try {
             val plane = image.planes.firstOrNull() ?: return
@@ -154,6 +182,7 @@ class SegmentedVideoRecorder(
             if (reading != null && reading.score >= MotionAnalyzer.MOTION_THRESHOLD) {
                 mainHandler.post { onMotionReading?.invoke(reading) }
             }
+            runDetection(image)
         } catch (error: Exception) {
             // Deliberately ignored; see the method contract.
         } finally {
@@ -332,5 +361,7 @@ class SegmentedVideoRecorder(
         const val RETRY_DELAY_MS = 5_000L
         const val STORAGE_CHECK_INTERVAL_MS = 10_000L
         const val STORAGE_RETRY_DELAY_MS = 30_000L
+        // Detection is ~1-2 fps on a phone; faster sampling would only starve recording.
+        const val DETECTION_INTERVAL_MS = 500L
     }
 }

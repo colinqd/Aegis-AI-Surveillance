@@ -18,7 +18,10 @@ import androidx.lifecycle.LifecycleService
 import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.database.LocalEvent
 import com.aegis.core.recording.FinalizedSegment
+import com.aegis.core.recording.AegisObjectDetector
+import com.aegis.core.recording.DetectionPolicy
 import com.aegis.core.recording.MotionReading
+import com.aegis.core.recording.ObjectDetection
 import com.aegis.core.recording.TrackingController
 import com.aegis.core.recording.RecordingSegmentStore
 import com.aegis.core.recording.SegmentedVideoRecorder
@@ -43,6 +46,8 @@ class CameraMonitorService : LifecycleService() {
     private var lastMotionEventAtMs = 0L
     private val trackingController = TrackingController()
     private var lastTrackingSendAtMs = 0L
+    private var objectDetector: AegisObjectDetector? = null
+    private var lastPersonEventAtMs = 0L
     // Dead-reckoned: the phone cannot read the executor's state, so it tracks what it asked for.
     private var trackedPanDeg = 90f
     private var trackedTiltDeg = 90f
@@ -53,6 +58,9 @@ class CameraMonitorService : LifecycleService() {
         RecordingRetentionScheduler.schedule(applicationContext)
         NasSyncScheduler.schedulePeriodic(applicationContext)
         DeviceSyncScheduler.schedulePeriodic(applicationContext)
+        // A missing model leaves aiActive false; the motion path keeps working.
+        objectDetector = AegisObjectDetector.create(applicationContext)
+        AegisRuntimeStatus.aiActive = objectDetector != null
         DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
         // Flush anything that was detected before the process was last killed.
         DeviceSyncScheduler.enqueueEventSync(applicationContext)
@@ -106,6 +114,32 @@ class CameraMonitorService : LifecycleService() {
             )
         }
 
+        if (BuildConfig.DEBUG && intent?.action == ACTION_DEBUG_DETECT_IMAGE) {
+            // Testability hook: proves the detector end to end on a static bench scene, where
+            // the camera never sees anything worth detecting. Debug builds only.
+            val path = intent.getStringExtra(EXTRA_DEBUG_IMAGE_PATH)
+            if (!path.isNullOrBlank()) {
+                serviceScope.launch {
+                    runCatching {
+                        val bitmap = android.graphics.BitmapFactory.decodeFile(path)
+                            ?: error("cannot decode image at $path")
+                        val detector = objectDetector ?: error("detector unavailable")
+                        val started = System.currentTimeMillis()
+                        val detections = detector.detect(bitmap)
+                        Log.i(
+                            TAG,
+                            "debug_detection path=$path count=${detections.size} " +
+                                "elapsed_ms=${System.currentTimeMillis() - started} " +
+                                detections.joinToString(",") {
+                                    "${it.label}:${"%.3f".format(it.confidence)}"
+                                }
+                        )
+                        onObjectDetected(detections)
+                    }.onFailure { Log.e(TAG, "debug_detection_failed path=$path", it) }
+                }
+            }
+        }
+
         if (segmentedRecorder == null) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -118,7 +152,9 @@ class CameraMonitorService : LifecycleService() {
                 lifecycleOwner = this,
                 onSegmentFinalized = ::onSegmentFinalized,
                 onError = ::onRecorderError,
-                onMotionReading = ::onMotionDetected
+                onMotionReading = ::onMotionDetected,
+                objectDetector = objectDetector,
+                onObjectDetected = ::onObjectDetected
             ).also { it.start() }
             AegisRuntimeStatus.cameraActive = true
             AegisRuntimeStatus.recordingActive = true
@@ -128,6 +164,8 @@ class CameraMonitorService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        objectDetector?.close()
+        objectDetector = null
         segmentedRecorder?.stop()
         segmentedRecorder = null
         AegisRuntimeStatus.reset()
@@ -162,7 +200,7 @@ class CameraMonitorService : LifecycleService() {
      * event window pins the surrounding recording so the evidence is retained.
      */
     private fun onMotionDetected(reading: MotionReading) {
-        trackMotion(reading)
+        trackTarget(reading)
 
         val now = System.currentTimeMillis()
         if (now - lastMotionEventAtMs < MOTION_EVENT_COOLDOWN_MS) return
@@ -217,7 +255,75 @@ class CameraMonitorService : LifecycleService() {
      * The current angle is dead-reckoned from the last command issued, because the phone
      * cannot read the executor's state; repeated short-TTL commands let it converge.
      */
-    private fun trackMotion(reading: MotionReading) {
+    /**
+     * Turns an AI detection into an event, and optionally into a tracking target.
+     *
+     * This is what frame differencing cannot do: a person standing still produces almost no
+     * pixel change yet still matters. Detection runs continuously, so a cooldown keeps one
+     * person from producing an event every sampled frame.
+     */
+    private fun onObjectDetected(detections: List<ObjectDetection>) {
+        val primary = DetectionPolicy.selectPrimary(detections) ?: return
+
+        // An identified object is a better target than raw motion.
+        if (PtzTrackingPreference.isEnabled(applicationContext)) {
+            trackTarget(
+                MotionReading(primary.confidence.toDouble(), primary.centreX, primary.centreY)
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastPersonEventAtMs < OBJECT_EVENT_COOLDOWN_MS) return
+        lastPersonEventAtMs = now
+
+        val eventId = UUID.randomUUID().toString()
+        val metadata = JSONObject().apply {
+            put("summary", "Detected ${primary.label}")
+            put("source", "on_device_detector")
+            put("object_class", primary.label)
+            put("bounding_box", JSONObject().apply {
+                put("left", primary.left)
+                put("top", primary.top)
+                put("right", primary.right)
+                put("bottom", primary.bottom)
+            })
+            put("duration_seconds", MOTION_EVENT_WINDOW_MS / 1000)
+        }.toString()
+
+        serviceScope.launch {
+            runCatching {
+                AegisDatabaseProvider.get(applicationContext).localEventDao().upsert(
+                    LocalEvent(
+                        eventId = eventId,
+                        eventType = "${primary.label}_detected",
+                        severity = "medium",
+                        startedAtEpochMs = now,
+                        metadataJson = metadata,
+                        endedAtEpochMs = now + MOTION_EVENT_WINDOW_MS,
+                        confidence = primary.confidence.coerceIn(0f, 1f).toDouble(),
+                        modelId = DETECTOR_MODEL_ID,
+                        modelVersion = AegisObjectDetector.MODEL_VERSION
+                    )
+                )
+                recordingStore.captureEvent(
+                    eventId = eventId,
+                    eventAtEpochMs = now,
+                    preRollSeconds = DEFAULT_PRE_ROLL_SECONDS,
+                    postRollSeconds = DEFAULT_POST_ROLL_SECONDS
+                )
+                DeviceSyncScheduler.enqueueEventSync(applicationContext)
+                Log.i(
+                    TAG,
+                    "object_event_recorded event_id=$eventId label=${primary.label} " +
+                        "confidence=${primary.confidence}"
+                )
+            }.onFailure {
+                Log.e(TAG, "object_event_failed event_id=$eventId", it)
+            }
+        }
+    }
+
+    private fun trackTarget(reading: MotionReading) {
         if (!PtzTrackingPreference.isEnabled(applicationContext)) return
         val now = System.currentTimeMillis()
         if (now - lastTrackingSendAtMs < TRACKING_SEND_INTERVAL_MS) return
@@ -258,6 +364,9 @@ class CameraMonitorService : LifecycleService() {
         const val EXTRA_DEBUG_CENTROID_X = "debug_centroid_x"
         const val EXTRA_DEBUG_CENTROID_Y = "debug_centroid_y"
         const val EXTRA_DEBUG_SCORE = "debug_score"
+        /** Debug-only: runs the detector on an image file and logs the result. */
+        const val ACTION_DEBUG_DETECT_IMAGE = "com.aegis.surveillance.action.DEBUG_DETECT_IMAGE"
+        const val EXTRA_DEBUG_IMAGE_PATH = "debug_image_path"
 
         private const val CHANNEL_ID = "aegis_monitoring"
         private const val NOTIFICATION_ID = 1001
@@ -269,6 +378,10 @@ class CameraMonitorService : LifecycleService() {
         private const val MOTION_MEDIUM_SCORE = 0.18
         private const val MOTION_MODEL_ID = "camera-frame-difference"
         private const val MOTION_MODEL_VERSION = "v1"
+        private const val DETECTOR_MODEL_ID = "efficientdet-lite0"
+        // Detection samples continuously, so one person would otherwise become one event per
+        // sampled frame (about two per second).
+        private const val OBJECT_EVENT_COOLDOWN_MS = 60_000L
         // Tracking updates are frequent but short-lived: the executor drops a target after the
         // TTL, so a controller that stops sending also stops the mount.
         private const val TRACKING_SEND_INTERVAL_MS = 350L

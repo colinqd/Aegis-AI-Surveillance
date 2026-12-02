@@ -24,18 +24,24 @@ object AegisRuntimeStatus {
     @Volatile
     var aiActive: Boolean = false
 
+    @Volatile
+    var ptzActive: Boolean = false
+
     fun cameraStatus(): String = if (cameraActive) "ok" else "unavailable"
 
     fun recordingStatus(): String = if (recordingActive) "ok" else "idle"
 
     fun aiStatus(): String = if (aiActive) "ok" else "disabled"
 
-    fun ptzStatus(): String = "not_available"
+    // "bound" is reported once a command has actually been accepted by Edge, so a device
+    // that has never driven a mount does not claim it can.
+    fun ptzStatus(): String = if (ptzActive) "ok" else "not_available"
 
     fun reset() {
         cameraActive = false
         recordingActive = false
         aiActive = false
+        ptzActive = false
     }
 }
 
