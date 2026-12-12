@@ -35,6 +35,8 @@ import com.aegis.core.network.PtzMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
@@ -46,11 +48,14 @@ class CameraMonitorService : LifecycleService() {
     private var lastMotionEventAtMs = 0L
     private val trackingController = TrackingController()
     private var lastTrackingSendAtMs = 0L
+    private var lastTrackAtMs = 0L
+    private var lastReturnHomeAtMs = 0L
     private var objectDetector: AegisObjectDetector? = null
     private var lastPersonEventAtMs = 0L
-    // Dead-reckoned: the phone cannot read the executor's state, so it tracks what it asked for.
-    private var trackedPanDeg = 90f
-    private var trackedTiltDeg = 90f
+    // Dead-reckoned from the last command, shared with the manual controls so a manual move is
+    // not invisible to tracking.
+    private val trackedPanDeg: Float get() = PtzPosition.panDeg
+    private val trackedTiltDeg: Float get() = PtzPosition.tiltDeg
 
     override fun onCreate() {
         super.onCreate()
@@ -77,6 +82,23 @@ class CameraMonitorService : LifecycleService() {
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         )
+        startTrackingSupervisor()
+    }
+
+    /**
+     * Periodically returns the mount home once tracking has been idle.
+     *
+     * This cannot live in the detection callback: that callback stops firing exactly when the
+     * subject leaves, which is the moment the mount needs to come back.
+     */
+    private fun startTrackingSupervisor() {
+        serviceScope.launch {
+            while (true) {
+                delay(TRACKING_SUPERVISOR_INTERVAL_MS)
+                runCatching { maybeReturnHome(System.currentTimeMillis()) }
+                    .onFailure { Log.w(TAG, "tracking_supervisor_failed", it) }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -169,6 +191,7 @@ class CameraMonitorService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         objectDetector?.close()
         objectDetector = null
         segmentedRecorder?.stop()
@@ -205,6 +228,7 @@ class CameraMonitorService : LifecycleService() {
      * event window pins the surrounding recording so the evidence is retained.
      */
     private fun onMotionDetected(reading: MotionReading) {
+        lastTrackAtMs = System.currentTimeMillis()
         trackTarget(reading)
 
         val now = System.currentTimeMillis()
@@ -328,6 +352,54 @@ class CameraMonitorService : LifecycleService() {
         }
     }
 
+    /**
+     * Puts the mount back where it started once tracking has nothing to follow.
+     *
+     * Tracking used to end by simply stopping: the mount stayed wherever the last person left it,
+     * so over a week of watching the camera would drift to a wall and never recover. The return is
+     * issued once, after a grace period, because a single missed frame is not "the subject left".
+     */
+    private fun maybeReturnHome(now: Long) {
+        if (!PtzTrackingPreference.isEnabled(applicationContext)) return
+        if (now - lastTrackAtMs < TRACKING_RETURN_GRACE_MS) return
+        if (now - lastTrackAtMs > TRACKING_RETURN_GIVE_UP_MS) return
+        if (now - lastReturnHomeAtMs < TRACKING_RETURN_COOLDOWN_MS) return
+        lastReturnHomeAtMs = now
+        sendTrackingCommand(PtzMode.HOME, null, null)
+        PtzPosition.recordHome()
+    }
+
+    /**
+     * Resets the dead-reckoned position after a manual command.
+     *
+     * Tracking estimates where the mount is from what it asked for. A manual move is not visible
+     * to that estimate, so without this the next tracked target is computed from a stale base and
+     * the mount jumps back before it starts following.
+     */
+    private fun syncTrackingBaseline(panDeg: Float, tiltDeg: Float) {
+        PtzPosition.record(panDeg, tiltDeg)
+    }
+
+    private fun sendTrackingCommand(mode: PtzMode, panDeg: Float?, tiltDeg: Float?) {
+        val config = NasSyncConfigStore.load(applicationContext) ?: return
+        serviceScope.launch {
+            runCatching {
+                PtzCommandClient.issue(
+                    config = config,
+                    mode = mode,
+                    panDegrees = panDeg,
+                    tiltDegrees = tiltDeg,
+                    validForMs = TRACKING_VALID_FOR_MS
+                )
+            }.onFailure { Log.w(TAG, "ptz_${mode.name.lowercase()}_failed", it) }
+        }
+    }
+
+    private fun sendCommandToMount(mode: PtzMode) {
+        if (mode == PtzMode.HOME) syncTrackingBaseline(PtzPosition.HOME_PAN_DEG, PtzPosition.HOME_TILT_DEG)
+        sendTrackingCommand(mode, null, null)
+    }
+
     private fun trackTarget(reading: MotionReading) {
         if (!PtzTrackingPreference.isEnabled(applicationContext)) return
         val now = System.currentTimeMillis()
@@ -336,8 +408,8 @@ class CameraMonitorService : LifecycleService() {
         val target = trackingController.nextTarget(reading, trackedPanDeg, trackedTiltDeg) ?: return
 
         lastTrackingSendAtMs = now
-        trackedPanDeg = target.panDeg
-        trackedTiltDeg = target.tiltDeg
+        lastTrackAtMs = now
+        PtzPosition.record(target.panDeg, target.tiltDeg)
         serviceScope.launch {
             runCatching {
                 PtzCommandClient.issue(
@@ -347,7 +419,7 @@ class CameraMonitorService : LifecycleService() {
                     tiltDegrees = target.tiltDeg,
                     validForMs = TRACKING_VALID_FOR_MS
                 )
-            }.onFailure { Log.w(TAG, "tracking_command_failed pan=${target.panDeg} tilt=${target.tiltDeg}", it) }
+            }.onFailure { Log.w(TAG, "tracking_command_failed", it) }
         }
     }
 
@@ -393,6 +465,12 @@ class CameraMonitorService : LifecycleService() {
         // TTL, so a controller that stops sending also stops the mount.
         private const val TRACKING_SEND_INTERVAL_MS = 350L
         private const val TRACKING_VALID_FOR_MS = 700
+        /** A brief gap between detections is not "the subject left". */
+        private const val TRACKING_RETURN_GRACE_MS = 30_000L
+        /** Beyond this the mount stays put: coming home hours later would be a surprise. */
+        private const val TRACKING_RETURN_GIVE_UP_MS = 10L * 60L * 1000L
+        private const val TRACKING_RETURN_COOLDOWN_MS = 60_000L
+        private const val TRACKING_SUPERVISOR_INTERVAL_MS = 10_000L
         private const val TAG = "AegisCameraService"
     }
 }

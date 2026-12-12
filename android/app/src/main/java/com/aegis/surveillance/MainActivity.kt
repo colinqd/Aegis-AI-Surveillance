@@ -354,6 +354,11 @@ class MainActivity : ComponentActivity() {
                     panDegrees = if (mode == PtzMode.MANUAL || mode == PtzMode.TRACK) pan else null,
                     tiltDegrees = if (mode == PtzMode.MANUAL || mode == PtzMode.TRACK) tilt else null
                 )
+                when (mode) {
+                    PtzMode.MANUAL -> if (pan != null && tilt != null) PtzPosition.record(pan, tilt)
+                    PtzMode.HOME -> PtzPosition.recordHome()
+                    else -> Unit
+                }
                 ptzStatusView.text = buildString {
                     append("已下发 ${mode.name} 命令。")
                     if (result.duplicate) append("（重复命令，未重复创建）")
