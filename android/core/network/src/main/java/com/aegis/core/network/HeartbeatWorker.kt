@@ -66,12 +66,42 @@ class HeartbeatWorker(appContext: Context, params: WorkerParameters) :
                 }
             }
         } catch (error: IOException) {
-            Log.w(TAG, "heartbeat_retry_scheduled error=" + error.javaClass.simpleName)
-            Result.retry()
+            // A certificate that does not match cannot start matching by itself, and retrying a
+            // TLS failure forever is what turns "misconfigured" into "device silently offline"
+            // with nothing in the console to explain it. Report it as a failure so the reason is
+            // visible, and keep retrying network interruptions, which do clear.
+            if (isCertificateFailure(error)) {
+                Log.e(
+                    TAG,
+                    "heartbeat_failed reason=tls_trust_mismatch " +
+                        "detail=" + error.javaClass.simpleName
+                )
+                Result.failure()
+            } else {
+                Log.w(TAG, "heartbeat_retry_scheduled error=" + error.javaClass.simpleName)
+                Result.retry()
+            }
         }
     }
 
     companion object {
         private const val TAG = "AegisHeartbeat"
+
+        /**
+         * Whether this failure is a trust problem rather than a transient network one.
+         *
+         * `SSLHandshakeException` is an `IOException`, so without this it is indistinguishable
+         * from a dropped connection and gets retried indefinitely.
+         */
+        internal fun isCertificateFailure(error: Throwable): Boolean {
+            var current: Throwable? = error
+            while (current != null) {
+                if (current is java.security.cert.CertificateException) return true
+                if (current is javax.net.ssl.SSLHandshakeException) return true
+                if (current is javax.net.ssl.SSLPeerUnverifiedException) return true
+                current = current.cause
+            }
+            return false
+        }
     }
 }
