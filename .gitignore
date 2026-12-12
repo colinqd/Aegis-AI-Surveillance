@@ -50,3 +50,7 @@ Thumbs.db
 *.backup
 *.pgdump
 aegis-backup-evidence/
+
+# Local firmware credentials (WiFi password, device token, TLS CA)
+platformio_override.ini
+firmware/**/platformio_override.ini

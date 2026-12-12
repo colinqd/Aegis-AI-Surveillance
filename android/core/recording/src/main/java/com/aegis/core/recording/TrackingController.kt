@@ -65,12 +65,5 @@ class TrackingController(
         const val DEFAULT_GAIN_DEG_PER_UNIT = 60f
         const val DEFAULT_MAX_STEP_DEG = 8f
 
-        /**
-         * Motion score below which a frame must not steer the mount.
-         *
-         * Reuses the event threshold so "an event was recorded" and "the mount follows" cannot
-         * disagree about what counts as motion.
-         */
-        const val TRACKABLE_SCORE = MotionAnalyzer.MOTION_THRESHOLD
     }
 }

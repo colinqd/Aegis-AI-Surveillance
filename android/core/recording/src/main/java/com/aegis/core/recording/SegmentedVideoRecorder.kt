@@ -76,7 +76,6 @@ class SegmentedVideoRecorder(
     private var waitingForStorage = false
     private val storageGuard = RecordingStorageGuard()
     private var segmentStartedAtMs = 0L
-    private var segmentSequence = 0L
     private var started = false
 
     fun start() {
@@ -230,7 +229,6 @@ class SegmentedVideoRecorder(
             return
         }
         waitingForStorage = false
-        segmentSequence += 1
         val segmentId = UUID.randomUUID().toString()
         val file = File(directory, "$segmentId.mp4")
         val output = FileOutputOptions.Builder(file).build()

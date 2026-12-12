@@ -130,5 +130,5 @@ jobs:
             python ../../deploy/nas/backup-restore-drill.py
 
           RESTORED_HEAD="$(docker exec aegis-backup-postgres psql -U aegis -d aegis_edge_restore_drill -X -A -t -c 'SELECT version_num FROM alembic_version')"
-          test "$RESTORED_HEAD" = "0008_site_admin_rbac"
+          test "$RESTORED_HEAD" = "0010_ptz_executor_binding"
       - run: python -m pytest -q
