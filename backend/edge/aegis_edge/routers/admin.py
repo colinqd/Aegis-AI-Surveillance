@@ -22,9 +22,16 @@ from aegis_edge.models import (
 )
 from aegis_edge.retention import _safe_path
 from aegis_edge.routers.storage import ensure_recordings_storage_ready, quota_state, site_storage_usage
-from aegis_edge.security import issue_token, require_site_roles, token_digest
+from aegis_edge.security import _as_utc, issue_token, require_site_roles, token_digest
 
 router = APIRouter(prefix="/api/v1/admin/sites/{site_id}", tags=["site-administration"])
+
+# How much of the buffer the view samples. Bounded so the endpoint stays cheap on a site
+# with months of footage.
+BUFFER_SAMPLE_LIMIT = 500
+BUFFER_EVENT_LOOKBACK = 500
+# Matches the device's protection margin: an event protects the footage around it.
+BUFFER_PROTECT_SECONDS = 150
 READ_ROLES = ("site_admin", "operator", "viewer")
 WRITE_ROLES = ("site_admin", "operator")
 
@@ -521,6 +528,76 @@ def revoke_site_user(
         db.commit()
     return {"user_id": target.id, "revoked": target.revoked}
 
+
+
+@router.get("/buffered-recordings")
+def buffered_recordings(
+    site_id: str,
+    user: SiteUser = Depends(require_site_roles(*READ_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Summarises what the rolling buffer is holding, per device.
+
+    The buffer lives on the phone, so this reflects what has actually reached Edge. It answers the
+    two questions an operator has: how much is protected because something was detected, and how
+    much is ordinary footage that will be overwritten.
+    """
+    _scope(site_id, user)
+    now = datetime.now(timezone.utc)
+
+    active_hold = exists(select(RecordingLegalHold.id).where(
+        RecordingLegalHold.segment_id == RecordingSegment.id,
+        RecordingLegalHold.released_at.is_(None),
+    ))
+    rows = db.execute(
+        select(RecordingSegment, active_hold.label("held"))
+        .where(RecordingSegment.site_id == site_id)
+        .order_by(RecordingSegment.started_at.desc())
+        .limit(BUFFER_SAMPLE_LIMIT)
+    ).all()
+
+    # An event pins the footage around it. A segment counts as protected when any event window
+    # overlaps it, which is the same rule the device applies when deciding what to overwrite.
+    windows = db.scalars(
+        select(Event).where(Event.site_id == site_id).order_by(Event.started_at.desc())
+        .limit(BUFFER_EVENT_LOOKBACK)
+    ).all()
+    event_times = [_as_utc(event.started_at) for event in windows if event.started_at is not None]
+
+    protected = []
+    ordinary = []
+    for segment, held in rows:
+        started = _as_utc(segment.started_at)
+        near_event = any(
+            abs((event_at - started).total_seconds()) <= BUFFER_PROTECT_SECONDS
+            for event_at in event_times
+        )
+        entry = {
+            "segment_id": segment.id,
+            "device_id": segment.device_id,
+            "started_at": started.isoformat() if started else None,
+            "size_bytes": segment.size_bytes,
+            "status": segment.status,
+            "legal_hold": bool(held),
+            "near_event": near_event,
+        }
+        (protected if (near_event or held or segment.protected) else ordinary).append(entry)
+
+    return {
+        "site_id": site_id,
+        "sampled_segments": len(rows),
+        "protected": {
+            "count": len(protected),
+            "bytes": sum(item["size_bytes"] for item in protected),
+            "segments": protected[:BUFFER_SAMPLE_LIMIT],
+        },
+        "ordinary": {
+            "count": len(ordinary),
+            "bytes": sum(item["size_bytes"] for item in ordinary),
+            "note": "普通录像会在近期窗口之后被覆盖",
+        },
+        "sampled_at": now.isoformat(),
+    }
 
 
 @router.get("/recording-audit")

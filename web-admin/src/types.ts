@@ -15,3 +15,5 @@ export interface PtzDevice {device_id:string;name:string;platform:string;revoked
 export interface PtzList {site_id:string;devices:PtzDevice[]}
 export interface DeviceHealth{device_id:string;name:string;platform:string;revoked:boolean;state:"online"|"offline"|"revoked"|"never_seen";last_seen_at?:string|null;last_heartbeat_at?:string|null;heartbeat_age_seconds?:number|null;network_type?:string|null;camera_status?:string|null;recording_status?:string|null;ai_status?:string|null;ptz_status?:string|null;battery_percent?:number|null;problems:string[];token_expires_at?:string|null;created_at?:string}
 export interface DeviceList{site_id:string;devices:DeviceHealth[]}
+export interface BufferedSegment{segment_id:string;device_id:string;started_at?:string|null;size_bytes:number;status:string;legal_hold:boolean;near_event:boolean}
+export interface BufferedReport{site_id:string;sampled_segments:number;protected:{count:number;bytes:number;segments:BufferedSegment[]};ordinary:{count:number;bytes:number;note:string};sampled_at:string}

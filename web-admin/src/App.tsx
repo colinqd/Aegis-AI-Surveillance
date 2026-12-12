@@ -3,9 +3,9 @@ import type {FormEvent} from "react";
 import {apiClient,ApiError,Session} from "./api";
 import {canCommandPtz,canManageSite,canPlaceLegalHold} from "./permissions";
 import {capacityTrendCoordinates,capacityTrendPoints} from "./capacityChart";
-import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList,DeviceList} from "./types";
-type Page="overview"|"devices"|"events"|"ptz"|"recordings"|"retention"|"holds"|"admin";
-const labels:Record<Page,string>={overview:"总览",devices:"设备健康",events:"事件时间线",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
+import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList,DeviceList,BufferedReport} from "./types";
+type Page="overview"|"devices"|"events"|"buffer"|"ptz"|"recordings"|"retention"|"holds"|"admin";
+const labels:Record<Page,string>={overview:"总览",devices:"设备健康",events:"事件时间线",buffer:"录像缓冲",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
 const admin=canManageSite, writer=canPlaceLegalHold;
 const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB":n>=1024**3?(n/1024**3).toFixed(2)+" GB":(n/1024**2).toFixed(1)+" MB";
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
@@ -39,6 +39,7 @@ function App(){
  {page==="overview"&&<Overview api={api} fail={fail}/>}
  {page==="devices"&&<Devices api={api}/>}
  {page==="events"&&<EventsTimeline api={api}/>}
+ {page==="buffer"&&<BufferView api={api}/>}
  {page==="ptz"&&<PtzPanel api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="recordings"&&<Recordings api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="retention"&&<Retention api={api} role={session.role} fail={fail} ok={ok}/>}
@@ -193,6 +194,27 @@ function Devices({api}:{api:API}){
     <td>{d.problems.length?d.problems.join(", "):"—"}</td>
    </tr>)}
   </tbody></table><Empty loading={data.loading} empty={!data.loading&&!rows.length}/></div></div>
+ </section>;
+}
+
+
+function BufferView({api}:{api:API}){
+ const data=useFetch(()=>api.get<BufferedReport>(api.site("/buffered-recordings")),[api]);
+ const r=data.data;
+ const pct=(n:number,t:number)=>t>0?Math.round(n*100/t)+"%":"—";
+ const total=r?(r.protected.bytes+r.ordinary.bytes):0;
+ return <section>
+  <div className="section-head"><div><h2>录像缓冲</h2><p>相机连续录制；只有检测到人/狗/猫/车附近的片段与最近 15 分钟会长期保留，其余被覆盖</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  <div className="cards">
+   <Stat name="受保护" value={r?String(r.protected.count)+" 段":"—"} sub={r?fmt(r.protected.bytes)+" · "+pct(r.protected.bytes,total):undefined}/>
+   <Stat name="普通录像" value={r?String(r.ordinary.count)+" 段":"—"} sub={r?fmt(r.ordinary.bytes)+" · "+pct(r.ordinary.bytes,total):undefined}/>
+   <Stat name="采样片段" value={r?String(r.sampled_segments):"—"} sub="最近 500 段"/>
+  </div>
+  <div className="panel"><h3>受保护片段</h3><p className="muted">由事件窗口或 Legal Hold 保护，不会被覆盖。</p>
+   <div className="table-wrap"><table><thead><tr><th>开始时间</th><th>设备</th><th>大小</th><th>原因</th></tr></thead><tbody>
+    {r?.protected.segments.map(s=><tr key={s.segment_id}><td>{dt(s.started_at)}</td><td>{s.device_id.slice(0,8)}…</td><td>{fmt(s.size_bytes)}</td><td>{s.legal_hold?"Legal Hold":"事件窗口"}</td></tr>)}
+   </tbody></table><Empty loading={data.loading} empty={!data.loading&&!r?.protected.segments.length}/></div></div>
+  {r&&<p className="muted">采样于 {dt(r.sampled_at)} · 数据来自已上传到 Edge 的片段，设备本地尚未上传的部分不计入。</p>}
  </section>;
 }
 
