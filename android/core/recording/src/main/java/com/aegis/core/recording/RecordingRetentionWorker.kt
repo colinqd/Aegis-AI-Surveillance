@@ -107,6 +107,9 @@ class RecordingRetentionWorker(
         val deletedWindows = recordingEventDao.deleteWindowsBefore(eventCutoff)
         val deletedLinks = recordingEventDao.deleteOrphanLinks()
 
+        // Finished upload rows: the segment they describe is long gone, so the row is dead weight.
+        val deletedJobs = uploadDao.deleteCompletedBefore(now - UPLOAD_JOB_RETENTION_MS)
+
         // Files the database never knew about would otherwise stay forever.
         val recordingDir = File(
             applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
@@ -124,6 +127,7 @@ class RecordingRetentionWorker(
                 "rolling_deleted" to rollingDeleted,
                 "events_deleted" to deletedEvents,
                 "windows_deleted" to deletedWindows,
+                "upload_jobs_deleted" to deletedJobs,
                 "links_deleted" to deletedLinks,
                 "orphans_deleted" to sweep.deleted,
                 "orphan_bytes_freed" to sweep.freedBytes
@@ -143,6 +147,8 @@ class RecordingRetentionWorker(
         private const val EXISTING_RETENTION_SCAN_LIMIT = 500
         /** Detection times this far back are still worth protecting footage for. */
         private const val ROLLING_LOOKBACK_MS = 24L * 60L * 60L * 1000L
+        /** Upload rows are kept this long after completion, well past any reconciliation use. */
+        private const val UPLOAD_JOB_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
 
         private fun workDataOf(vararg pairs: Pair<String, Any>) =
             androidx.work.workDataOf(*pairs)

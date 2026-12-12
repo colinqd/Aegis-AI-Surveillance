@@ -13,6 +13,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -216,6 +217,42 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }, matchWidth())
+
+        val guidance = AutostartGuidance.warning(applicationContext)
+        if (guidance != null) {
+            configuredSection.addView(TextView(this).apply {
+                text = "开机自启与后台运行"
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(20), 0, dp(4))
+            }, matchWidth())
+            configuredSection.addView(TextView(this).apply {
+                text = guidance
+                textSize = 13f
+                setPadding(0, 0, 0, dp(8))
+            }, matchWidth())
+            val destinations = AutostartGuidance.destinations(applicationContext)
+            if (destinations.isNotEmpty()) {
+                configuredSection.addView(Button(this).apply {
+                    text = "打开" + destinations.first().label
+                    setOnClickListener {
+                        if (!AutostartGuidance.open(applicationContext, destinations.first())) {
+                            Toast.makeText(
+                                applicationContext,
+                                "无法打开该设置页，请到系统设置中手动允许自启动。",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }, matchWidth())
+            }
+            AutostartGuidance.batteryExemptionIntent(applicationContext)?.let { intent ->
+                configuredSection.addView(Button(this).apply {
+                    text = "允许后台不受限制"
+                    setOnClickListener { runCatching { startActivity(intent) } }
+                }, matchWidth())
+            }
+        }
 
         page.addView(configuredSection, matchWidth())
 

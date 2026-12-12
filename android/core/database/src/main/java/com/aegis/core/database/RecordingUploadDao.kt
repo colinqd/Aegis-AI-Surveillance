@@ -34,4 +34,25 @@ interface RecordingUploadDao {
 
     @Query("DELETE FROM recording_upload_jobs WHERE segmentId = :segmentId")
     suspend fun deleteForSegment(segmentId: String)
+
+    /**
+     * Removes finished job rows.
+     *
+     * A completed upload keeps its row so the buffer can tell "Edge has this" from "it does not",
+     * but nothing pruned those rows and none of them carries information once its segment is long
+     * gone. Without this the table grows for the life of the installation.
+     *
+     * Only terminal states are removed, and only well after upload: an in-flight or retrying job
+     * must survive a cleanup pass.
+     */
+    @Query(
+        """
+        DELETE FROM recording_upload_jobs
+        WHERE state = 'UPLOADED' AND uploadedAtEpochMs IS NOT NULL AND uploadedAtEpochMs < :cutoffEpochMs
+        """
+    )
+    suspend fun deleteCompletedBefore(cutoffEpochMs: Long): Int
+
+    @Query("SELECT COUNT(*) FROM recording_upload_jobs")
+    suspend fun count(): Int
 }
