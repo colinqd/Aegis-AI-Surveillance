@@ -19,6 +19,9 @@ struct Limits {
   uint32_t targetLostGraceMs;
 };
 
+// The deadman is the only liveness rule. A controller that stops sending ages out through it,
+// and HOME needs no further commands to finish, so a separate link timeout would be a second
+// clock that can never fire first.
 constexpr Limits kDefaultLimits{8.0f, 172.0f, 35.0f, 145.0f, 90.0f, 90.0f, 20.0f, 1000u, 1500u, 1500u};
 
 enum class Mode { STOP, TRACK, MANUAL, HOME };
@@ -66,6 +69,10 @@ class Controller {
    */
   bool applyCommand(Mode mode, float panDeg, float tiltDeg, uint32_t ttlMs, uint32_t nowMs,
                     const char** error) {
+    // A command proves the controller is alive even when the command itself is refused. Resetting
+    // the deadman here means a configuration mistake - a target outside travel, say - keeps the
+    // current position instead of being mistaken for a stalled controller and parking the mount.
+    lastCommandMs_ = nowMs;
     if (mode == Mode::STOP) {
       mode_ = Mode::STOP;
       state_ = State::IDLE;
@@ -121,7 +128,6 @@ class Controller {
         static_cast<uint32_t>(nowMs - lastCommandMs_) > limits_.deadmanMs) {
       stopWithTargetLost(nowMs);
     }
-
     const float step = limits_.maxSlewDegPerSec * dtSeconds;
     moveAxis(panDeg_, panTargetDeg_, step);
     moveAxis(tiltDeg_, tiltTargetDeg_, step);
@@ -132,6 +138,9 @@ class Controller {
       state_ = State::HOME;
     }
   }
+
+  /** Whether the mount is currently following something, for diagnostics. */
+  bool tracking() const { return mode_ == Mode::TRACK; }
 
  private:
   static bool inRange(float value, float low, float high) {
