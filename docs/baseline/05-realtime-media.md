@@ -14,9 +14,9 @@
 | 双向音频 | WebRTC SRTP | 与媒体会话共用 ICE/DTLS/SRTP | PROPOSED，未实现 |
 | 会话信令 | HTTPS/WSS | 身份、权限、会话和候选交换 | PROPOSED |
 | 注册/管理/事件 | HTTPS REST | 可靠请求响应、审计和错误码 | 当前部分已实现 |
-| 录像上传 | HTTPS 流式 PUT | 大文件、幂等、摘要和可恢复队列 | 代码已实现，实机待验收 |
+| 录像上传 | HTTPS 流式 PUT | 大文件、幂等、摘要和可恢复队列 | 已实现并真机验收 |
 | 事件 Outbox | MQTT QoS 1 + TLS | 异步可靠发布和解耦 | Edge Publisher 已实现 |
-| PTZ 命令 | MQTT 或经 Edge 的可靠控制通道 | 小消息、站点范围授权、ACK/状态 | helper/Schema 存在；固件 MQTT 未完成 |
+| PTZ 命令 | HTTPS 控制通道 | 短 TTL、单次投递、取代语义、执行器绑定 | 已实现（Edge + Android + 固件），物理 ESP32 未验收 |
 
 WebRTC 是实时媒体推荐方向，不代表代码已经交付。QUIC 可在未来与 WebRTC/TCP 方案单独评估；当前没有采用 QUIC 作为系统统一协议的决定。
 

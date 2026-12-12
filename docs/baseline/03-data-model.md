@@ -47,7 +47,7 @@ Aegis 按数据所有权分为三层：
 
 ## 3. 当前 Edge PostgreSQL 表
 
-当前 ORM 模型共 18 张表；实际字段、索引、外键和删除规则以 SQLAlchemy 模型和 Alembic 0001–0008 迁移为准。
+当前 ORM 模型共 21 张表，迁移链 `0001`–`0010`，链头 `0010_ptz_executor_binding`；实际字段、索引、外键和删除规则以 SQLAlchemy 模型和 Alembic 迁移为准。相比本文初稿新增 `ptz_commands`、`ptz_states`、`ptz_executors` 三张表。
 
 | 表 | 主要内容 | 用途 |
 |---|---|---|

@@ -16,7 +16,7 @@
 |---|---|---|---|
 | app | 启动、权限、前台服务、配置 UI、用例协同 | 大量媒体处理、直接写 NAS 文件 | 有基础应用和设备注册界面 |
 | core:camera | CameraX 抽象、相机状态、采集适配 | 上传重试、事件策略 | 基础代码存在；目标机型需验收 |
-| core:ai | 模型加载/推理接口和推理适配 | 云端人脸库、上传原始脸图 | TFLite 接口基础；模型流水线未完成 |
+| core:recording | 模型加载、检测策略、跟踪算法、滚动缓冲保留 | 云端人脸库、上传原始脸图 | 已实现并真机验证（原 core:ai 空壳模块已删除） |
 | core:recording | H.264 分段录像、Finalize、元数据、空间保护 | Edge 身份验证 | 录像代码存在；实机集成待验收 |
 | core:database | Room Entity/DAO、事件/录像索引、上传队列 | 网络请求、权限判定 | 持久化模型存在 |
 | core:network | Enrollment、Edge REST、上传 Worker、WorkManager 调度 | 摄像头采集、业务 UI | 注册和上传实现存在；实机链路待验收 |
@@ -59,7 +59,7 @@
 |---|---|---|
 | Enrollment / Device | 一次性注册、设备身份、Token 摘要、吊销、心跳 | Grant 只能消费一次；设备身份与 Token 一致 |
 | Event Ingestion | 设备事件、幂等键、站点查询 | 同设备同幂等键最多一个逻辑事件 |
-| Outbox | 事务事件摘要、租约、重试、死信 | Publisher 代码存在；当前 NAS Compose 未部署 Worker，投递运行时尚未交付 |
+| Outbox | 事务事件摘要、租约、重试、死信 | Publisher 代码存在；Compose 已定义 `outbox-worker`（`mqtt` profile），未配 broker 时保持 pending |
 | Recording Ingestion | 流式上传、摘要/格式校验、文件索引 | 不写未挂载卷；验证 site/device；幂等 |
 | Storage Governance | 容量、预留、配额和剩余空间 | 预留与实际字节对账；空间保护 fail closed |
 | Retention / Integrity | 过期预览、Trash 两阶段生命周期、完整性扫描 | Legal Hold 排除删除；Integrity scan 不改媒体 |
@@ -116,7 +116,7 @@ ESP32 职责：
 - deadman/目标丢失后停止跟踪，按策略返回 Home；
 - 返回命令接受/拒绝状态。
 
-ESP32 不做视觉检测、身份判断、录像决策或未经反馈验证的实际舵机位置宣称。当前固件是串口台架固件，源代码明确提示 MQTT transport 未启用。PTZ MQTT Schema 与固件运输能力是不同交付项。
+ESP32 不做视觉检测、身份判断、录像决策或未经反馈验证的实际舵机位置宣称。当前固件实现串口台架与 HTTPS 控制通道双传输，TLS 缺失时 fail-closed 退回串口；MQTT 客户端仍未实现，Edge 侧的 MQTT 镜像已可用。
 
 ## 8. 依赖方向
 

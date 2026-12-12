@@ -25,7 +25,7 @@
 
 ## 当前已确认的排期阻塞项
 
-- **Outbox Publisher 运行时尚未部署**：Worker 模块存在，但 Dockerfile/Compose 当前不会启动它。
+- **Outbox Publisher 默认不启动**：Compose 已定义 `outbox-worker`（`mqtt` profile），设置 `AEGIS_MQTT_HOST` 后启用。
 - **设备身份生命周期不完整**：当前没有 Device revoke/Token rotate API，Android 每次注册调用会生成新的 device_code。
 - 以上问题已分别反映在 03、04、07、08 号文档；Phase B Gate 0 与 Phase F0 负责关闭。详见 [09 号运营阻塞项](09-operational-blockers.md)。
 
@@ -55,7 +55,7 @@
 
 ## 边界声明
 
-当前分支已有 Android 多模块基础、Edge API、数据库迁移、站点存储治理、Web 管理控制台和 ESP32 串口台架固件的一部分。当前代码不能证明 Central 后端、AI 模型流水线、WebRTC 对讲、ESP32 MQTT、Android 24/7 实机运行或真实 NAS 生产部署已经交付。
+当前分支已有 Android 采集/检测/跟踪、Edge API（21 表、迁移 0010）、站点存储治理、Web 管理控制台（含设备健康与云台面板）以及 ESP32 双轴云台固件（未上硬件）。当前代码不能证明 Central 后端、AI 模型流水线、WebRTC 对讲、ESP32 MQTT、Android 24/7 实机运行或真实 NAS 生产部署已经交付。
 
 ## 文档与实现冲突时的优先级
 

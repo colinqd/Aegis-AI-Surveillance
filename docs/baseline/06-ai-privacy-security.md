@@ -12,7 +12,7 @@ Aegis 持续处理视频、音频、人员活动和潜在生物识别数据。�
 
 ## 2. Edge AI 处理流水线
 
-**DECIDED：Edge-first。** 实时推理优先在 Android 设备端运行，避免持续视频上传 Central。当前 core:ai 有 TFLite 依赖/接口基础，但完整模型和事件流水线尚未完成。
+**DECIDED：Edge-first。** 实时推理优先在 Android 设备端运行，避免持续视频上传 Central。已实现：EfficientDet-Lite0 以 app asset 随包分发，帧差与 AI 双路事件流水线运行在真机上，检测类别为 person/dog/cat/car，`ai_status` 由心跳上报。人脸库、跌倒检测仍未实现。
 
 目标流水线：
 
