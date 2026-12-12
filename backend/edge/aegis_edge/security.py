@@ -23,6 +23,20 @@ def verify_digest(token: str, expected: str) -> bool:
     return hmac.compare_digest(token_digest(token), expected)
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Normalises a database timestamp for comparison.
+
+    PostgreSQL returns timezone-aware values, but SQLite drops the offset, so comparing a stored
+    expiry against an aware `now` raises TypeError there. Normalising in one place keeps every
+    expiry check identical across backends.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def authenticate_device(
     authorization: str | None = Header(default=None),
     x_device_id: str | None = Header(default=None),
@@ -33,10 +47,12 @@ def authenticate_device(
     token = authorization.removeprefix("Bearer ").strip()
     device = db.get(Device, x_device_id)
     now = datetime.now(timezone.utc)
+    expires_at = _as_utc(device.token_expires_at) if device is not None else None
     if (
         not device
         or device.revoked
-        or device.token_expires_at <= now
+        or expires_at is None
+        or expires_at <= now
         or not verify_digest(token, device.token_hash)
     ):
         raise HTTPException(status_code=401, detail="invalid_device_credentials")

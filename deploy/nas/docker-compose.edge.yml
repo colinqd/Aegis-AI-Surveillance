@@ -77,6 +77,46 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Publishes committed events to MQTT. Without this service events stay in
+  # outbox_events with status=pending and are never delivered, even though the row exists.
+  # Opt-in via the `mqtt` profile because it needs a broker: set AEGIS_MQTT_HOST to use it.
+  outbox-worker:
+    build:
+      context: ../../backend/edge
+      dockerfile: Dockerfile
+    image: ${AEGIS_EDGE_IMAGE:-aegis-edge-api:staging}
+    container_name: ${AEGIS_OUTBOX_CONTAINER:-outbox-worker}
+    restart: unless-stopped
+    command: ["python", "-m", "aegis_edge.outbox_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AEGIS_DATABASE_URL: postgresql+psycopg://${AEGIS_POSTGRES_USER:-aegis}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB:-aegis_edge}
+      AEGIS_TOKEN_PEPPER: ${AEGIS_TOKEN_PEPPER:?Set AEGIS_TOKEN_PEPPER in deploy/nas/.env}
+      AEGIS_MQTT_HOST: ${AEGIS_MQTT_HOST:-}
+      AEGIS_MQTT_PORT: ${AEGIS_MQTT_PORT:-8883}
+      AEGIS_MQTT_USERNAME: ${AEGIS_MQTT_USERNAME:-}
+      AEGIS_MQTT_PASSWORD: ${AEGIS_MQTT_PASSWORD:-}
+      AEGIS_MQTT_CA_FILE: ${AEGIS_MQTT_CA_FILE:-}
+    networks:
+      - database_private
+    profiles:
+      - mqtt
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   database_private:
     name: ${AEGIS_DB_DOCKER_NETWORK:-aegis-db}

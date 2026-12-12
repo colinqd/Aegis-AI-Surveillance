@@ -663,9 +663,38 @@ weakest part of the event pipeline.
 - `deploy/nas/docker-compose.edge.yml` currently defines only `postgres` and `edge-api`; it does not define an `outbox-worker` service or inject MQTT connection settings.
 - Under the committed Compose deployment, event rows can be committed with `outbox_events.status=pending`, but the Publisher does not run. Without a worker claim, `attempts` remains unchanged and `published_at` remains null.
 - There is no dedicated outbox pending-age/dead-row alert in the current deployment definition.
+- **Update 2026-12-12:** the missing `outbox-worker` service is now defined in
+  `deploy/nas/docker-compose.edge.yml` behind the `mqtt` profile, so the publisher starts
+  once `AEGIS_MQTT_HOST` is set. The worker also no longer demands a CA
+  (`AEGIS_MQTT_CA_FILE` is optional and the port follows that choice) and retries a failed
+  broker connection with capped backoff instead of exiting. A dedicated pending-age and
+  dead-row alert is still absent.
 - Status: Outbox persistence implemented; Publisher runtime deployment and operational monitoring NOT IMPLEMENTED / NOT VERIFIED. Phase F0 must precede Central event-consumer integration acceptance.
 
 #### Device revoke and token rotation APIs are absent
+
+**Update 2026-12-12 - implemented.** The routes now exist in
+`backend/edge/aegis_edge/routers/admin_devices.py`:
+
+- `GET /api/v1/admin/sites/{site_id}/devices` lists site devices with revocation state and
+  credential expiry.
+- `POST .../devices/{device_id}/revoke` sets `revoked` and writes `DEVICE_REVOKED` to the
+  admin audit trail. Revocation withdraws the credential and keeps the device row, its
+  recordings and its events: destroying evidence to withdraw a credential would be the
+  wrong trade.
+- `POST .../devices/{device_id}/rotate-token` issues a fresh credential and returns it once.
+  A revoked device is refused with `409 device_revoked`, so rotation cannot be used to
+  silently un-revoke one.
+
+Verified end to end: a heartbeat succeeds with the old credential, revocation returns 200,
+and the same heartbeat is then refused with `401 invalid_device_credentials`. This also
+exposed a latent defect - `authenticate_device` compared a stored expiry directly against an
+aware `now`, which raises `TypeError` on any backend that returns naive timestamps - now
+normalised through a shared `_as_utc` helper.
+
+Still open: the Android client generates a new `device_code` per enrollment instead of a
+stable installation identity, so a reinstall creates a second device row rather than
+recovering the first; token rotation is not surfaced in the console UI either.
 - `routers/devices.py` currently exposes only enrollment and heartbeat routes.
 - The Device model has `revoked` and `token_expires_at` fields, and authentication rejects a revoked/expired credential, but no device revoke route or token rotation route is exposed.
 - Site User revoke is not a substitute for Device revoke.

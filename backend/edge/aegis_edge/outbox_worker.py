@@ -15,15 +15,41 @@ BATCH_SIZE = 25
 
 def mqtt_client() -> mqtt.Client:
     host = os.environ["AEGIS_MQTT_HOST"]
-    username = os.environ["AEGIS_MQTT_USERNAME"]
-    password = os.environ["AEGIS_MQTT_PASSWORD"]
-    ca_file = os.environ["AEGIS_MQTT_CA_FILE"]
+    ca_file = os.getenv("AEGIS_MQTT_CA_FILE")
+    # TLS is required when a CA is supplied; without one the operator is explicitly running a
+    # plaintext broker, so the default port follows the same decision.
+    port = int(os.getenv("AEGIS_MQTT_PORT", "8883" if ca_file else "1883"))
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="aegis-edge-outbox")
-    client.username_pw_set(username, password)
-    client.tls_set(ca_certs=ca_file, cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS_CLIENT)
-    client.connect(host, int(os.getenv("AEGIS_MQTT_PORT", "8883")), keepalive=30)
+    username = os.getenv("AEGIS_MQTT_USERNAME")
+    if username:
+        client.username_pw_set(username, os.getenv("AEGIS_MQTT_PASSWORD"))
+    if ca_file:
+        client.tls_set(
+            ca_certs=ca_file,
+            cert_reqs=ssl.CERT_REQUIRED,
+            tls_version=ssl.PROTOCOL_TLS_CLIENT,
+        )
+    client.connect(host, port, keepalive=30)
     client.loop_start()
     return client
+
+
+def connect_with_retry(max_delay: float = 60.0) -> mqtt.Client:
+    """Waits for the broker instead of exiting.
+
+    The worker is a long-lived service started alongside the broker. Crashing on a boot-time
+    outage would leave the container restart-looping with no outbox progress, so a failed
+    connect is retried with capped exponential backoff.
+    """
+    attempt = 0
+    while True:
+        try:
+            return mqtt_client()
+        except Exception as exc:
+            attempt += 1
+            delay = min(max_delay, 2 ** min(attempt, 6))
+            print(f"outbox: broker unreachable ({exc}); retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
 
 def claim_batch() -> list[int]:
@@ -85,7 +111,7 @@ def mark_failed(row_id: int, error: str) -> None:
 
 
 def run_forever() -> None:
-    client = mqtt_client()
+    client = connect_with_retry()
     try:
         while True:
             ids = claim_batch()
