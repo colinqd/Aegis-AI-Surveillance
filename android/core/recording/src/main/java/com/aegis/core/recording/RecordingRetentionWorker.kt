@@ -31,6 +31,17 @@ class RecordingRetentionWorker(
         val uploadDao = database.recordingUploadDao()
         val eventDao = database.localEventDao()
         val recordingEventDao = database.recordingEventDao()
+        // Cheap gate: the check runs every 30 minutes, but reclaiming space is only worth doing
+        // under pressure or once a day. Reading one number and returning is what makes the
+        // frequent schedule affordable.
+        val usedBefore = segmentDao.totalBytes()
+        if (!RecordingRetentionScheduler.shouldSweepNow(
+                applicationContext, usedBefore, MAX_STORAGE_BYTES
+            )
+        ) {
+            return@withContext Result.success(workDataOf("skipped" to "under_pressure_threshold"))
+        }
+
         segmentDao.recoverDeletionClaims()
         val now = System.currentTimeMillis()
         val expiry = now - UNCONFIGURED_RETENTION_MS
@@ -104,6 +115,8 @@ class RecordingRetentionWorker(
         )
         val knownPaths = segmentDao.knownLocalPaths(RECORDING_DIR_SCAN_LIMIT).toSet()
         val sweep = RecordingOrphanSweeper().sweep(recordingDir, knownPaths, now)
+
+        RecordingRetentionScheduler.recordSweep(applicationContext)
 
         Result.success(
             workDataOf(
