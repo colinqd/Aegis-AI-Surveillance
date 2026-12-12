@@ -66,6 +66,9 @@ class SegmentedVideoRecorder(
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val motionAnalyzer = MotionAnalyzer()
     private var lastDetectionAtMs = 0L
+    private var lastDetectionSeenAtMs = 0L
+    private val cadence = DetectionCadence()
+    private val detectionTracker = DetectionTracker()
     private val stopping = AtomicBoolean(false)
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -159,10 +162,19 @@ class SegmentedVideoRecorder(
         val detector = objectDetector ?: return
         val callback = onObjectDetected ?: return
         val now = SystemClock.elapsedRealtime()
-        if (lastDetectionAtMs != 0L && now - lastDetectionAtMs < DETECTION_INTERVAL_MS) return
+        // Adaptive cadence: fast while something is being followed, slow in an empty scene. A fixed
+        // 500 ms was both too slow to catch a subject crossing the frame and too expensive to run
+        // against nothing.
+        val tracking = objectDetector != null && detectionTracker.current() != null
+        if (lastDetectionAtMs != 0L &&
+            !cadence.isDue(now, lastDetectionAtMs, lastDetectionSeenAtMs, tracking)
+        ) {
+            return
+        }
         lastDetectionAtMs = now
         try {
             val detections = detector.detect(image.toBitmap())
+            if (detections.isNotEmpty()) lastDetectionSeenAtMs = SystemClock.elapsedRealtime()
             mainHandler.post { callback(detections) }
         } catch (error: Exception) {
             // Ignored deliberately; see the method contract.
@@ -359,7 +371,6 @@ class SegmentedVideoRecorder(
         const val RETRY_DELAY_MS = 5_000L
         const val STORAGE_CHECK_INTERVAL_MS = 10_000L
         const val STORAGE_RETRY_DELAY_MS = 30_000L
-        // Detection is ~1-2 fps on a phone; faster sampling would only starve recording.
-        const val DETECTION_INTERVAL_MS = 500L
+
     }
 }

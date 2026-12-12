@@ -20,6 +20,7 @@ import com.aegis.core.database.LocalEvent
 import com.aegis.core.recording.FinalizedSegment
 import com.aegis.core.recording.AegisObjectDetector
 import com.aegis.core.recording.DetectionPolicy
+import com.aegis.core.recording.DetectionTracker
 import com.aegis.core.recording.MotionReading
 import com.aegis.core.recording.ObjectDetection
 import com.aegis.core.recording.TrackingController
@@ -52,6 +53,8 @@ class CameraMonitorService : LifecycleService() {
     private var lastReturnHomeAtMs = 0L
     private var objectDetector: AegisObjectDetector? = null
     private var lastPersonEventAtMs = 0L
+    // Keeps the mount on one subject instead of re-picking the best box every frame.
+    private val detectionTracker = DetectionTracker()
     // Dead-reckoned from the last command, shared with the manual controls so a manual move is
     // not invisible to tracking.
     private val trackedPanDeg: Float get() = PtzPosition.panDeg
@@ -292,14 +295,21 @@ class CameraMonitorService : LifecycleService() {
      * person from producing an event every sampled frame.
      */
     private fun onObjectDetected(detections: List<ObjectDetection>) {
-        val primary = DetectionPolicy.selectPrimary(detections) ?: return
+        // Filter to the classes the installation cares about, in preference order, and then let
+        // the tracker decide which of them is *the* subject. Picking the best box per frame makes
+        // the mount swap targets whenever a newcomer scores higher, which looks like tracking but
+        // behaves like noise.
+        val accepted = DetectionPolicy.selectAll(detections)
+        val subject = detectionTracker.update(System.currentTimeMillis(), accepted) ?: return
 
         // An identified object is a better target than raw motion.
         if (PtzTrackingPreference.isEnabled(applicationContext)) {
             trackTarget(
-                MotionReading(primary.confidence.toDouble(), primary.centreX, primary.centreY)
+                MotionReading(subject.confidence.toDouble(), subject.centreX, subject.centreY)
             )
         }
+
+        val primary = subject
 
         val now = System.currentTimeMillis()
         if (now - lastPersonEventAtMs < OBJECT_EVENT_COOLDOWN_MS) return
