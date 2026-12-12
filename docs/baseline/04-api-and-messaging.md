@@ -40,6 +40,25 @@ Enrollment 请求字段：
 
 Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像/PTZ 状态。设备状态不健康时仍需如实上报，不能将“API 接受”解释为摄像头正常。
 
+### 设备凭证生命周期接口缺口（当前未实现）
+
+当前 `routers/devices.py` 只有 `POST /enroll` 和 `POST /{device_id}/heartbeat`。以下是 Phase B 之前必须实现的目标 API，**不是当前可调用接口**：
+
+| 方法 | 目标路径 | 身份 | 作用 |
+|---|---|---|---|
+| GET | /api/v1/admin/sites/{site_id}/devices | Site User: site_admin | 查询本站设备及 active/revoked/expiry/last_seen 状态 |
+| POST | /api/v1/admin/sites/{site_id}/devices/{device_id}/revoke | Site User: site_admin | 撤销设备，要求 reason，写入审计 |
+| POST | /api/v1/devices/{device_id}/token/rotate | 现有有效 Device Token | 设备自助轮换 Token |
+
+接口要求：
+- Device revoke 必须校验 site scope 和 site_admin；跨站点设备 ID 返回 403/404，不泄露其他站点存在性。
+- 撤销应原子置 revoked 状态并记录操作者、原因、时间；现有 authenticate_device 应立即拒绝后续 heartbeat/event/recording 请求。
+- 设备撤销不删除 Device、Event、RecordingSegment、Legal Hold 或审计历史。
+- Token rotate 必须验证当前 Token 与 device_id 绑定，成功后新 Token 只返回一次并更新过期时间；旧 Token 应在定义清晰的过渡策略后失效。
+- 轮换必须考虑“服务端完成更新、响应在网络中丢失”的恢复场景。实现时应采用两阶段确认或短暂重叠有效期等可恢复方案，并明确旧 Token 最终失效边界；不能简单地原子覆盖唯一 hash 后让客户端永久丢失凭证。
+- 管理员撤销是设备丢失、卸载重装或旧 Token 无法使用时的恢复路径；管理员随后创建新 Grant，由新安装身份重新注册。
+
+
 ## 4. 事件 API
 
 | 方法 | 路径 | 身份 | 约束 |
@@ -155,7 +174,8 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 执行器仍必须自行施加 slew limit、机械限位、deadman 与 Home 回退。Edge 的校验只防越界与重放，
 不能替代舵机侧安全逻辑。
 
-当前 MQTT 传输尚未实现，本通道为 HTTPS 轮询；PTZ Topic 定义保留用于未来迁移。
+本通道的权威传输是 HTTPS 轮询；Edge 另有一层 MQTT 推送镜像（见 §8.1），但 ESP32 固件
+尚未实现 MQTT 客户端，仍靠轮询取命令。
 
 ### 7.5.1 控制台侧接口
 
@@ -180,7 +200,8 @@ Heartbeat 包含设备时间、电量、温度、网络类型、相机/AI/录像
 
 
 ## 8. MQTT 基线
-Edge Outbox 通过 MQTT QoS 1 + TLS 发布事件摘要。PTZ Topic：
+事件写入时会创建持久化 Outbox row；MQTT QoS 1 + TLS 是预期发布通道，但当前 NAS Compose
+没有启动 Outbox Publisher（详见 §9），因此不能认为事件已经实际投递。PTZ Topic：
 - aegis/v1/{site_id}/{device_id}/ptz/cmd
 - aegis/v1/{site_id}/{device_id}/ptz/state
 
@@ -214,14 +235,41 @@ TRACK/MANUAL 必须包含两个角度。接收端拒绝额外字段、NaN/Infini
 `ptz/cmd` 即可，无需改动 Edge。
 
 
-## 9. Outbox 投递语义
+## 9. Outbox：已实现代码与未部署运行的区别
 
-- Event 和 OutboxEvent 同一数据库事务写入；
-- Publisher 用行锁/租约避免多个 Worker 同时领取；
-- MQTT QoS 1；
-- 收到 Broker ACK 后才标记 published；
-- 失败退避，达到上限后进入 dead；
-- 整体为 at-least-once，不是 exactly-once。Central Consumer 必须按 event_id 去重。
+### 9.1 当前真实状态
+
+**BLOCKER：Outbox Publisher 有代码，但当前 NAS Compose 部署没有启动它。**
+
+已核对的当前分支事实：
+- `events.py` 在同一 PostgreSQL 事务中写入 Event 和 OutboxEvent；此部分已实现。
+- `outbox_worker.py` 实现了批量领取、行锁/租约、MQTT QoS 1 发布、Broker publish completion 等待、重试和 dead 状态；模块入口为 `python -m aegis_edge.outbox_worker`。
+- `backend/edge/Dockerfile` 的唯一默认 CMD 是启动 Uvicorn。
+- `deploy/nas/docker-compose.edge.yml` 当前只有 `postgres` 和 `edge-api` 两个服务，没有 `outbox-worker` 服务，也没有为 Publisher 配置 MQTT 环境变量。
+- 当前仓库没有看到其他 supervisor、systemd unit 或部署入口调用 `python -m aegis_edge.outbox_worker`。
+
+因此，按当前 Dockerfile + Compose 启动方式，**Outbox Publisher 不会自动运行**。Event 仍可正常写库，但 outbox row 会留在 `pending`；没有 Worker 领取时，`attempts` 不会增长，`published_at` 不会写入。当前没有专门的 pending-age/dead-row 运行告警，不能假定有人会发现积压。
+
+### 9.2 Worker 启动后预期的投递语义
+
+以下是 Worker 进程实际运行且正确配置 MQTT 连接后的代码语义，不是当前 Compose 已提供的运行保障：
+- Worker 领取 pending row 时以 `FOR UPDATE SKIP LOCKED` 批量加租约，并增加 attempts；
+- 向 MQTT Broker 发布 QoS 1 消息；
+- 等待 publish completion，完成后才标记 published；
+- 失败时清理租约并退避，达到最大 attempts 后进入 dead；
+- 进程在 Broker ACK 后、数据库标记前崩溃时可能重复投递，因此整体是 at-least-once，不是 exactly-once；
+- Central Consumer 必须按 event_id 去重。
+
+### 9.3 部署前必须完成的工作
+
+1. 在 NAS Compose 中增加独立的 `outbox-worker` 服务，复用 Edge 镜像但覆盖启动命令为 `python -m aegis_edge.outbox_worker`；不要把 Worker 生命周期隐藏在 Uvicorn 主进程内。
+2. 向 Worker 注入与 Edge 相同的数据库连接配置，以及 `AEGIS_MQTT_HOST`、`AEGIS_MQTT_USERNAME`、`AEGIS_MQTT_PASSWORD`、`AEGIS_MQTT_CA_FILE`、可选 `AEGIS_MQTT_PORT`。Secret 不进入镜像和 Git。
+3. 确保 Worker 可访问 PostgreSQL 和受 TLS/ACL 保护的 Broker；设置自动重启和可观察的进程健康状态。
+4. 增加 pending 数量/最老年龄、attempts、dead 数量、最近成功发布时间和 Broker 连接状态指标及告警。
+5. 在 staging 验证 Worker 停止时事件仍写入而 pending 增长；恢复 Worker 后 pending 被消费；模拟 Broker 不可用、Worker 重启、租约过期和重复投递。
+6. 在 Central Consumer 开始端到端联调之前，先完成站点 Publisher 的运行部署与告警验收。
+
+在完成以上步骤前，系统状态应标记为：**Event + Outbox 持久化已实现；Outbox MQTT 发布运行时未部署/未验收。**
 
 ## 10. 版本和兼容
 
@@ -234,7 +282,7 @@ TRACK/MANUAL 必须包含两个角度。接收端拒绝额外字段、NaN/Infini
 
 ## 11. 当前接口缺口
 
-- 设备 Token 正式撤销/轮换 API；
+- 设备查询/管理列表、Site Admin 撤销 API、设备自助 Token 轮换及丢失响应恢复协议（Phase B 前置）；
 - 注册码管理 API、速率限制和审计；
 - 统一 OpenAPI 快照、契约测试和 SDK 生成；
 - Central 站点注册、Edge 信任和策略分发 API；

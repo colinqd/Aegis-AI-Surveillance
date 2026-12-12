@@ -654,12 +654,25 @@ weakest part of the event pipeline.
 - No NMS or tracking-by-identity: the policy picks the best box per sampled frame, so identity
   can switch between frames.
 
+---
 
+### Critical operational blockers — reviewed 2026-12-02
 
+#### Outbox Publisher runtime is not deployed
+- `outbox_worker.py` contains a worker entry point, but the Edge Dockerfile CMD starts only Uvicorn.
+- `deploy/nas/docker-compose.edge.yml` currently defines only `postgres` and `edge-api`; it does not define an `outbox-worker` service or inject MQTT connection settings.
+- Under the committed Compose deployment, event rows can be committed with `outbox_events.status=pending`, but the Publisher does not run. Without a worker claim, `attempts` remains unchanged and `published_at` remains null.
+- There is no dedicated outbox pending-age/dead-row alert in the current deployment definition.
+- Status: Outbox persistence implemented; Publisher runtime deployment and operational monitoring NOT IMPLEMENTED / NOT VERIFIED. Phase F0 must precede Central event-consumer integration acceptance.
 
+#### Device revoke and token rotation APIs are absent
+- `routers/devices.py` currently exposes only enrollment and heartbeat routes.
+- The Device model has `revoked` and `token_expires_at` fields, and authentication rejects a revoked/expired credential, but no device revoke route or token rotation route is exposed.
+- Site User revoke is not a substitute for Device revoke.
+- Android currently calls `UUID.randomUUID()` inside each `NasDeviceEnrollmentClient.enroll()` invocation. This is not a stable installation ID. Repeated enrollment can create multiple device identities; the global unique constraint mainly prevents reusing the exact same device_code, but it does not automatically revoke an older device row or token.
+- Status: Device credential enforcement fields exist; device inventory/revocation, stable installation identity, token rotation and re-enrollment recovery NOT IMPLEMENTED. Close Phase B Gate 0 before reinstall/replacement or repeatable long-duration field tests. A same-install smoke test may proceed without reinstalling or resetting app data.
 
-
-
-
-
-
+#### Review-head bookkeeping
+- The reviewed branch snapshot above is fixed to the remote HEAD observed before these corrections.
+- Documentation correction commits advance the branch HEAD. Do not copy the fixed review SHA into a “current HEAD” field; query the branch/PR head for live state.
+- Latest CI evidence remains run 46784423864 (Android) and 46784423797 (Edge API) for code commit f70a8f37b2ed3f51801f897996e63a675ef1b881. Those runs do not validate the new documentation or close the operational blockers.

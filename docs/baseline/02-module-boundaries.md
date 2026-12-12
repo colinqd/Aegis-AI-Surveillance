@@ -59,7 +59,7 @@
 |---|---|---|
 | Enrollment / Device | 一次性注册、设备身份、Token 摘要、吊销、心跳 | Grant 只能消费一次；设备身份与 Token 一致 |
 | Event Ingestion | 设备事件、幂等键、站点查询 | 同设备同幂等键最多一个逻辑事件 |
-| Outbox | 事务事件摘要、租约、重试、死信 | Event 与 Outbox 同事务；收到 Broker 确认后才标记发布 |
+| Outbox | 事务事件摘要、租约、重试、死信 | Publisher 代码存在；当前 NAS Compose 未部署 Worker，投递运行时尚未交付 |
 | Recording Ingestion | 流式上传、摘要/格式校验、文件索引 | 不写未挂载卷；验证 site/device；幂等 |
 | Storage Governance | 容量、预留、配额和剩余空间 | 预留与实际字节对账；空间保护 fail closed |
 | Retention / Integrity | 过期预览、Trash 两阶段生命周期、完整性扫描 | Legal Hold 排除删除；Integrity scan 不改媒体 |

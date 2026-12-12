@@ -17,10 +17,10 @@
 - Edge API：连接数据库私网和反向代理网络，不直接公开 DB；
 - Web Admin/Caddy：提供 HTTPS 入口和 API 反向代理；
 - NAS 录像卷：明确的宿主路径挂载到 Edge 容器；
-- MQTT Broker：如启用，应只对授权设备和 Edge 开放。
+- MQTT Broker：如启用，应只对授权设备和 Edge/Outbox Worker 开放。Outbox Worker 必须有独立进程、数据库与 TLS Broker 配置、自动重启和 pending/dead 告警。
 
 当前仓库已有：
-- deploy/nas/docker-compose.edge.yml：PostgreSQL + Edge API；
+- deploy/nas/docker-compose.edge.yml：当前仅部署 PostgreSQL + Edge API；Outbox Worker 尚未包含在 Compose 中，必须单独增加运行服务；
 - deploy/nas/docker-compose.yml：Web Console + Caddy；
 - preflight.sh、staging-preflight.sh、db-migrations.sh、backup-restore-drill.py、tls-check.sh、acceptance.sh。
 
@@ -111,7 +111,7 @@ Edge 关键配置变量：
 至少采集：
 - Android：last_seen、相机/AI/录像/PTZ 状态、电量、温度、设备可用空间；
 - 上传：各状态任务数量、待上传字节、队列最大年龄、重试数和失败数；
-- Edge：API 请求量/延迟/错误率、DB 连接、Outbox pending/dead、Broker 投递延迟；
+- Edge 目标指标：API 请求量/延迟/错误率、DB 连接、Outbox pending/dead、Broker 投递延迟。注意：当前 Worker 未部署，因此 Outbox pending/dead 运行告警尚不存在，必须随 Worker 服务一并实现；
 - NAS：总量/剩余、站点配额、预留、上传拒绝、完整性异常和 Trash 数量；
 - Viewer：会话并发、WebRTC 建连成功率、ICE 失败、RTT、丢包和 TURN 流量；
 - PTZ：命令接受/拒绝、超时、目标丢失、Home 返回和硬件故障。

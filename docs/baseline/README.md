@@ -21,6 +21,13 @@
 | 06-ai-privacy-security.md | Edge AI、人脸隐私、安全威胁、凭证和访问控制 |
 | 07-deployment-operations.md | NAS 部署、TLS、网络、容量、备份恢复和运维 |
 | 08-roadmap-and-acceptance.md | 当前状态、阶段路线图、测试和发布门槛 |
+| 09-operational-blockers.md | Outbox Worker 部署缺口、设备身份/凭证生命周期缺口、审查快照和排期影响 |
+
+## 当前已确认的排期阻塞项
+
+- **Outbox Publisher 运行时尚未部署**：Worker 模块存在，但 Dockerfile/Compose 当前不会启动它。
+- **设备身份生命周期不完整**：当前没有 Device revoke/Token rotate API，Android 每次注册调用会生成新的 device_code。
+- 以上问题已分别反映在 03、04、07、08 号文档；Phase B Gate 0 与 Phase F0 负责关闭。详见 [09 号运营阻塞项](09-operational-blockers.md)。
 
 ## 状态标记
 

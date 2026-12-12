@@ -72,7 +72,7 @@ Central 是目标组件，当前分支没有完整的 backend/central 实现。B
 - PostgreSQL 保存站点元数据、录像索引、策略和审计；
 - NAS 文件卷保存 MP4、Sidecar、临时上传文件和受控 Trash；
 - Caddy 负责 TLS 终止、Web 静态托管和 API 反向代理；
-- MQTT 承载事务 Outbox 的异步消息发布；PTZ 消息通道尚未完成端到端集成；
+- MQTT 是事务 Outbox 的目标异步发布通道；当前 NAS Compose 未部署 Outbox Worker，因此发布运行时尚未交付；PTZ 消息通道也尚未完成端到端集成；
 - Web Admin 提供站点存储治理和运维入口。
 
 ### Central
@@ -101,7 +101,7 @@ Central 不应读取站点 NAS 原始视频、人脸模板、原始事件任意 
 4. WorkManager 在满足网络约束时逐段执行 HTTPS 上传。
 5. Edge 校验设备身份、站点范围、媒体格式、长度、摘要、卷挂载与容量状态。
 6. Edge 将临时文件安全落盘并更新 PostgreSQL 索引；重复提交必须幂等。
-7. 事件与 Outbox row 在同一事务创建；Outbox 向 Central 发送严格允许的低敏摘要。
+7. 事件与 Outbox row 在同一事务创建。当前 Outbox Publisher 代码存在，但 NAS Compose 未部署 Worker；只有补齐 Worker 运行和监控后，才会向 Central 实际投递严格允许的低敏摘要。
 
 ### 5.3 实时预览与控制
 - 实时音视频：目标 WebRTC，优先 P2P，必要时 TURN 中继。
