@@ -15,11 +15,20 @@ from sqlalchemy.orm import Session
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
-from aegis_edge.models import Device, SiteUser
+from aegis_edge.models import Device, DeviceHeartbeat, SiteUser
 from aegis_edge.routers.admin import _audit, _scope
-from aegis_edge.security import issue_token, require_site_roles, token_digest, token_expiry
+from aegis_edge.security import (
+    _as_utc,
+    issue_token,
+    require_site_roles,
+    token_digest,
+    token_expiry,
+)
 
 router = APIRouter(prefix="/api/v1/admin/sites/{site_id}", tags=["site-administration"])
+
+# Three missed heartbeats at the 15 minute device cadence.
+OFFLINE_AFTER_SECONDS = 45 * 60
 
 
 def _device_in_site(db: Session, site_id: str, device_id: str) -> Device:
@@ -35,7 +44,8 @@ def _device_in_site(db: Session, site_id: str, device_id: str) -> Device:
     return device
 
 
-def _device_view(device: Device) -> dict:
+def _device_view(device: Device, latest: DeviceHeartbeat | None = None,
+                 now: datetime | None = None) -> dict:
     return {
         "device_id": device.id,
         "name": device.name,
@@ -44,7 +54,66 @@ def _device_view(device: Device) -> dict:
         "token_expires_at": device.token_expires_at,
         "last_seen_at": device.last_seen_at,
         "created_at": device.created_at,
+        **(device_health(device, latest, now)),
     }
+
+
+def device_health(device: Device, latest: DeviceHeartbeat | None,
+                  now: datetime | None = None) -> dict:
+    """Summarises whether this device is doing its job.
+
+    The heartbeat interval is 15 minutes, so a device that has not reported for three intervals
+    is treated as offline rather than merely late: one missed beat is normal on a phone, three
+    in a row is not. The component statuses come from the device itself, and are only meaningful
+    while it is online - reporting a stale "ok" for a device that stopped hours ago is precisely
+    the failure the operator needs to see.
+    """
+    now = now or datetime.now(timezone.utc)
+    seen = _as_utc(device.last_seen_at)
+    latest_at = _as_utc(latest.received_at) if latest is not None else None
+    reference = latest_at or seen
+
+    if device.revoked:
+        state = "revoked"
+    elif reference is None:
+        state = "never_seen"
+    elif (now - reference).total_seconds() > OFFLINE_AFTER_SECONDS:
+        state = "offline"
+    else:
+        state = "online"
+
+    # Component statuses are only trustworthy while the device is reporting.
+    online = state == "online"
+    return {
+        "state": state,
+        "last_heartbeat_at": latest_at,
+        "heartbeat_age_seconds": int((now - reference).total_seconds()) if reference else None,
+        "network_type": latest.network_type if latest else None,
+        "camera_status": latest.camera_status if online and latest else None,
+        "recording_status": latest.recording_status if online and latest else None,
+        "ai_status": latest.ai_status if online and latest else None,
+        "ptz_status": latest.ptz_status if online and latest else None,
+        "battery_percent": latest.battery_percent if latest else None,
+        "problems": _problems(state, latest, online),
+    }
+
+
+def _problems(state: str, latest: DeviceHeartbeat | None, online: bool) -> list[str]:
+    """Machine-readable list of what is wrong, so the console need not re-derive it."""
+    if state == "revoked":
+        return ["device_revoked"]
+    if state == "never_seen":
+        return ["never_reported"]
+    if state == "offline":
+        return ["offline"]
+    if latest is None:
+        return []
+    problems = []
+    if latest.camera_status != "ok":
+        problems.append("camera_" + latest.camera_status)
+    if latest.recording_status != "ok":
+        problems.append("recording_" + latest.recording_status)
+    return problems
 
 
 @router.get("/devices")
@@ -57,7 +126,27 @@ def list_site_devices(
     devices = db.scalars(
         select(Device).where(Device.site_id == site_id).order_by(Device.created_at)
     ).all()
-    return {"site_id": site_id, "devices": [_device_view(device) for device in devices]}
+    latest = _latest_heartbeats(db, [device.id for device in devices])
+    now = datetime.now(timezone.utc)
+    return {
+        "site_id": site_id,
+        "devices": [_device_view(d, latest.get(d.id), now) for d in devices],
+    }
+
+
+def _latest_heartbeats(db: Session, device_ids: list[str]) -> dict[str, DeviceHeartbeat]:
+    """One query for every device's newest heartbeat, rather than one query per device."""
+    if not device_ids:
+        return {}
+    rows = db.scalars(
+        select(DeviceHeartbeat)
+        .where(DeviceHeartbeat.device_id.in_(device_ids))
+        .order_by(DeviceHeartbeat.device_id, DeviceHeartbeat.id.desc())
+    ).all()
+    newest: dict[str, DeviceHeartbeat] = {}
+    for row in rows:
+        newest.setdefault(row.device_id, row)
+    return newest
 
 
 @router.post("/devices/{device_id}/revoke")

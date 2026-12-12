@@ -13,3 +13,5 @@ export interface SiteUser {user_id:string;email:string;display_name:string;role:
 export interface AuditEvent {id:number;actor_user_id:string;actor_role:string;action:string;resource_type:string;resource_id?:string|null;details?:Record<string,unknown>;created_at:string}
 export interface PtzDevice {device_id:string;name:string;platform:string;revoked:boolean;bound_executor_device_id?:string|null;mode?:string|null;pan_deg?:number|null;tilt_deg?:number|null;status?:string|null;command_id?:string|null;reported_at?:string|null}
 export interface PtzList {site_id:string;devices:PtzDevice[]}
+export interface DeviceHealth{device_id:string;name:string;platform:string;revoked:boolean;state:"online"|"offline"|"revoked"|"never_seen";last_seen_at?:string|null;last_heartbeat_at?:string|null;heartbeat_age_seconds?:number|null;network_type?:string|null;camera_status?:string|null;recording_status?:string|null;ai_status?:string|null;ptz_status?:string|null;battery_percent?:number|null;problems:string[];token_expires_at?:string|null;created_at?:string}
+export interface DeviceList{site_id:string;devices:DeviceHealth[]}

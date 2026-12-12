@@ -3,9 +3,9 @@ import type {FormEvent} from "react";
 import {apiClient,ApiError,Session} from "./api";
 import {canCommandPtz,canManageSite,canPlaceLegalHold} from "./permissions";
 import {capacityTrendCoordinates,capacityTrendPoints} from "./capacityChart";
-import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList} from "./types";
-type Page="overview"|"events"|"ptz"|"recordings"|"retention"|"holds"|"admin";
-const labels:Record<Page,string>={overview:"总览",events:"事件时间线",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
+import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList,DeviceList} from "./types";
+type Page="overview"|"devices"|"events"|"ptz"|"recordings"|"retention"|"holds"|"admin";
+const labels:Record<Page,string>={overview:"总览",devices:"设备健康",events:"事件时间线",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
 const admin=canManageSite, writer=canPlaceLegalHold;
 const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB":n>=1024**3?(n/1024**3).toFixed(2)+" GB":(n/1024**2).toFixed(1)+" MB";
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
@@ -37,6 +37,7 @@ function App(){
  <main className="main"><header className="top"><div><p className="eyebrow">SITE OPERATIONS</p><h1>{labels[page]}</h1></div><span className="muted">已连接 · {session.userId.slice(0,8)}…</span></header>
  {err&&<div className="alert error">{err}<button onClick={()=>setErr("")}>关闭</button></div>}{notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>关闭</button></div>}
  {page==="overview"&&<Overview api={api} fail={fail}/>}
+ {page==="devices"&&<Devices api={api}/>}
  {page==="events"&&<EventsTimeline api={api}/>}
  {page==="ptz"&&<PtzPanel api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="recordings"&&<Recordings api={api} role={session.role} fail={fail} ok={ok}/>}
@@ -170,4 +171,29 @@ function PtzPanel({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;o
   </div>
  </section>;
 }
+
+const stateLabel:Record<string,string>={online:"在线",offline:"离线",revoked:"已吊销",never_seen:"未上报"};
+function Devices({api}:{api:API}){
+ const data=useFetch(()=>api.get<DeviceList>(api.site("/devices")),[api]);
+ const rows=data.data?.devices??[];
+ const problems=rows.filter(d=>d.problems.length>0);
+ return <section>
+  <div className="section-head"><div><h2>设备健康</h2><p>心跳超过 45 分钟未到达即判定离线；离线时不显示过期的组件状态</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  {problems.length>0&&<div className="alert warning">{problems.length} 台设备存在异常。</div>}
+  <div className="panel"><div className="table-wrap"><table><thead><tr><th>设备</th><th>状态</th><th>最后心跳</th><th>网络</th><th>摄像头</th><th>录像</th><th>AI</th><th>电量</th><th>问题</th></tr></thead><tbody>
+   {rows.map(d=><tr key={d.device_id}>
+    <td>{d.name}<small>{d.device_id.slice(0,8)}…</small></td>
+    <td><span className={d.state==="online"?"tag ok":"tag bad"}>{stateLabel[d.state]??d.state}</span></td>
+    <td>{d.heartbeat_age_seconds==null?"—":Math.round(d.heartbeat_age_seconds/60)+" 分钟前"}</td>
+    <td>{d.network_type??"—"}</td>
+    <td>{d.camera_status??"—"}</td>
+    <td>{d.recording_status??"—"}</td>
+    <td>{d.ai_status??"—"}</td>
+    <td>{d.battery_percent==null?"—":d.battery_percent+"%"}</td>
+    <td>{d.problems.length?d.problems.join(", "):"—"}</td>
+   </tr>)}
+  </tbody></table><Empty loading={data.loading} empty={!data.loading&&!rows.length}/></div></div>
+ </section>;
+}
+
 export default App;
