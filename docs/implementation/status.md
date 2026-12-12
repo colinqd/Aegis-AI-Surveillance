@@ -705,3 +705,48 @@ recovering the first; token rotation is not surfaced in the console UI either.
 - The reviewed branch snapshot above is fixed to the remote HEAD observed before these corrections.
 - Documentation correction commits advance the branch HEAD. Do not copy the fixed review SHA into a “current HEAD” field; query the branch/PR head for live state.
 - Latest CI evidence remains run 46784423864 (Android) and 46784423797 (Edge API) for code commit f70a8f37b2ed3f51801f897996e63a675ef1b881. Those runs do not validate the new documentation or close the operational blockers.
+
+---
+
+## Device identity stability (B1) - 2026-12-12
+
+Reinstalling the app used to create a second device row, stranding the previous row's recordings,
+events and PTZ bindings. The cause was `UUID.randomUUID()` per enrollment.
+
+### Implemented
+
+- `DeviceIdentity` derives the enrollment `device_code` by hashing values that survive an
+  uninstall (`ANDROID_ID`, manufacturer, model, package name) into a canonical UUID. A reinstall
+  reproduces the same value, so Edge recognises the device.
+- A blank `ANDROID_ID` is rejected rather than substituted: a constant fallback would collapse
+  every affected device into one shared identity, which is worse than failing at enrollment.
+- Edge enrollment now treats a known `device_code` as a reinstall, not a conflict: it reissues a
+  fresh token on the existing row and answers `200` instead of `201`. New devices still get `201`.
+- Two guards: a revoked device cannot re-enroll (`409 device_revoked`), so re-enrolling cannot
+  undo an administrative revocation; and a device already enrolled in a different site is refused
+  (`409 device_code_enrolled_elsewhere`).
+- Added `scripts/create_enrollment.py`, which was previously only describable by hand.
+
+Also fixed: enrollment compared `grant.expires_at` against an aware `now`, the same naive-datetime
+defect previously fixed in `authenticate_device`. SQLite raises `TypeError` there; PostgreSQL hid
+it. Both now go through `_as_utc`.
+
+### Verified
+
+- 6 backend tests (85 total): first enrollment, reinstall reusing the row, token rotation on
+  reinstall, revoked device refused, cross-site refused, single-use grant.
+- 7 Android unit tests for the derivation: stable across calls, distinct per device/model/app,
+  canonical UUID shape, raw identifiers absent from the output, blank ID rejected.
+
+### On hardware
+
+1. Enrolled on a Xiaomi M2012K10C. Edge stored `Device ID 37033660-1571-444c-a8da-47d9afa8358e`
+   with derived `device_code e35d3a54-924e-260b-0bc0-e0c531a20142`.
+2. Ran `pm clear` to simulate a reinstall, then enrolled again with a new code.
+3. The app showed the **same** Device ID, and the database still held exactly one device row.
+
+### Not done
+
+- The identity is not perfect: a factory reset changes `ANDROID_ID`, producing a new device.
+  Recovery from that still needs the admin revoke and re-enroll flow.
+- The token rotation route is not surfaced in the console UI yet.

@@ -295,6 +295,7 @@ class MainActivity : ComponentActivity() {
         activityScope.launch {
             try {
                 val enrollment = NasDeviceEnrollmentClient.enroll(
+                    context = applicationContext,
                     baseUrlInput = baseUrl,
                     siteIdInput = siteId,
                     enrollmentCodeInput = enrollmentCode,

@@ -34,7 +34,7 @@ object NasDeviceEnrollmentClient {
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
 
-    suspend fun enroll(
+    suspend fun enroll(context: android.content.Context,
         baseUrlInput: String,
         siteIdInput: String,
         enrollmentCodeInput: String,
@@ -75,7 +75,7 @@ object NasDeviceEnrollmentClient {
 
         val payload = JSONObject()
             .put("enrollment_code", enrollmentCode)
-            .put("device_code", UUID.randomUUID().toString())
+            .put("device_code", DeviceIdentity.deriveDeviceCode(context))
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", appVersion.ifBlank { "unknown" })
