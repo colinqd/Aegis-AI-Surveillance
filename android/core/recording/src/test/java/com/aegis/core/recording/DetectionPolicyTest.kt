@@ -1,6 +1,7 @@
 package com.aegis.core.recording
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -25,9 +26,24 @@ class DetectionPolicyTest {
 
     @Test
     fun ignoresLabelsWeDoNotTrack() {
+        // The tracked set is person, dog, cat and car; anything else must not raise an event.
         assertNull(
-            DetectionPolicy.selectPrimary(listOf(detection(label = "cat", confidence = 0.95f)))
+            DetectionPolicy.selectPrimary(listOf(detection(label = "giraffe", confidence = 0.95f)))
         )
+        assertNull(
+            DetectionPolicy.selectPrimary(listOf(detection(label = "umbrella", confidence = 0.90f)))
+        )
+    }
+
+    @Test
+    fun tracksTheFourWantedClasses() {
+        for (label in listOf("person", "dog", "cat", "car")) {
+            val chosen = DetectionPolicy.selectPrimary(
+                listOf(detection(label = label, confidence = 0.9f))
+            )
+            assertNotNull("$label should be tracked", chosen)
+            assertEquals(label, chosen!!.label)
+        }
     }
 
     @Test
@@ -50,7 +66,8 @@ class DetectionPolicyTest {
     }
 
     @Test
-    fun prefersTheBestPersonOverABetterTypedNonTarget() {
+    fun prefersAPersonOverAMoreConfidentVehicle() {
+        // Rank is by class first: a confident car is not a substitute for the person asked for.
         val chosen = DetectionPolicy.selectPrimary(
             listOf(
                 detection(label = "car", confidence = 0.99f),
@@ -58,6 +75,30 @@ class DetectionPolicyTest {
             )
         )
         assertEquals("person", chosen!!.label)
+    }
+
+    @Test
+    fun prefersAPersonOverAPet() {
+        val chosen = DetectionPolicy.selectPrimary(
+            listOf(
+                detection(label = "dog", confidence = 0.95f),
+                detection(label = "person", confidence = 0.50f)
+            )
+        )
+        assertEquals("person", chosen!!.label)
+    }
+
+    @Test
+    fun selectAllReturnsEveryTrackedObjectMostImportantFirst() {
+        val all = DetectionPolicy.selectAll(
+            listOf(
+                detection(label = "car", confidence = 0.80f),
+                detection(label = "dog", confidence = 0.70f),
+                detection(label = "person", confidence = 0.60f),
+                detection(label = "giraffe", confidence = 0.99f)
+            )
+        )
+        assertEquals(listOf("person", "dog", "car"), all.map { it.label })
     }
 
     @Test

@@ -45,6 +45,32 @@ interface RecordingSegmentDao {
     @Query("SELECT localPath FROM recording_segments ORDER BY startedAtEpochMs DESC LIMIT :limit")
     suspend fun knownLocalPaths(limit: Int): List<String>
 
+    /**
+     * Segments the rolling buffer may overwrite, with whether Edge already has each one.
+     *
+     * A segment with no upload job has never been queued, and one whose job is still pending or
+     * failed has not arrived yet; both are excluded because the local copy is the only copy.
+     * Pinned segments are excluded separately in SQL, not by the caller.
+     */
+    @Query(
+        """
+        SELECT s.segmentId AS segmentId,
+               s.localPath AS localPath,
+               s.startedAtEpochMs AS startedAtEpochMs,
+               s.endedAtEpochMs AS endedAtEpochMs,
+               EXISTS (
+                   SELECT 1 FROM recording_upload_jobs AS j
+                   WHERE j.segmentId = s.segmentId
+                     AND j.state = 'UPLOADED'
+               ) AS uploaded
+        FROM recording_segments AS s
+        WHERE s.state = 'READY'
+        ORDER BY s.startedAtEpochMs ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun retentionCandidates(limit: Int): List<RetentionCandidate>
+
     @Query(
         """
         SELECT * FROM recording_segments AS s
@@ -85,3 +111,17 @@ interface RecordingSegmentDao {
     @Query("DELETE FROM recording_segments WHERE segmentId = :segmentId AND state = 'DELETING'")
     suspend fun deleteClaimed(segmentId: String): Int
 }
+
+/**
+ * What the rolling buffer needs to decide whether a segment may be overwritten.
+ *
+ * A plain projection rather than the full row: the sweep runs over thousands of segments and
+ * only needs the times and whether Edge already has a copy.
+ */
+data class RetentionCandidate(
+    val segmentId: String,
+    val localPath: String,
+    val startedAtEpochMs: Long,
+    val endedAtEpochMs: Long,
+    val uploaded: Boolean
+)

@@ -35,4 +35,14 @@ interface LocalEventDao {
 
     @Query("SELECT COUNT(*) FROM local_events WHERE syncState = 'pending'")
     suspend fun countPending(): Int
+
+    /**
+     * Timestamps of events that represent an accepted detection.
+     *
+     * The rolling buffer keeps footage around these moments, so this is what protects a clip
+     * from being overwritten. Returned as a plain list rather than rows because only the time
+     * matters and a busy site can have thousands of events.
+     */
+    @Query("SELECT startedAtEpochMs FROM local_events WHERE startedAtEpochMs >= :sinceEpochMs")
+    suspend fun detectionTimesSince(sinceEpochMs: Long): List<Long>
 }

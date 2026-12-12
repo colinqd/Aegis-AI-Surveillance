@@ -66,6 +66,26 @@ class RecordingRetentionWorker(
             if (!madeProgress) break
         }
 
+        // Rolling buffer: overwrite footage that no detection protects.
+        val rolling = RollingRetention()
+        val detectionTimes = eventDao.detectionTimesSince(now - ROLLING_LOOKBACK_MS)
+        var rollingDeleted = 0
+        for (segment in segmentDao.retentionCandidates(EXISTING_RETENTION_SCAN_LIMIT)) {
+            if (rolling.keep(segment.startedAtEpochMs, segment.endedAtEpochMs, detectionTimes, now)) continue
+            // Never reclaim a segment Edge has not received: that copy is the only one.
+            if (!segment.uploaded) continue
+            if (segmentDao.claimForDeletion(segment.segmentId) == 0) continue
+            val file = File(segment.localPath)
+            if (file.exists() && !file.delete()) {
+                segmentDao.recoverDeletionClaims()
+                continue
+            }
+            if (segmentDao.deleteClaimed(segment.segmentId) > 0) {
+                uploadDao.deleteForSegment(segment.segmentId)
+                rollingDeleted++
+            }
+        }
+
         // Events: only those confirmed delivered to Edge, and only once they are old enough that
         // the device no longer needs to show them.
         val eventCutoff = now - EVENT_RETENTION_MS
@@ -88,6 +108,7 @@ class RecordingRetentionWorker(
         Result.success(
             workDataOf(
                 "segments_deleted" to deletedCount,
+                "rolling_deleted" to rollingDeleted,
                 "events_deleted" to deletedEvents,
                 "windows_deleted" to deletedWindows,
                 "links_deleted" to deletedLinks,
@@ -106,6 +127,9 @@ class RecordingRetentionWorker(
         private const val BATCH_SIZE = 100
         private const val MAX_DELETIONS_PER_RUN = 500
         private const val RECORDING_DIR_SCAN_LIMIT = 5000
+        private const val EXISTING_RETENTION_SCAN_LIMIT = 500
+        /** Detection times this far back are still worth protecting footage for. */
+        private const val ROLLING_LOOKBACK_MS = 24L * 60L * 60L * 1000L
 
         private fun workDataOf(vararg pairs: Pair<String, Any>) =
             androidx.work.workDataOf(*pairs)
