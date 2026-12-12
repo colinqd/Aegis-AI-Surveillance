@@ -131,8 +131,28 @@ function Holds({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(
  async function release(id:string){const reason=reasons[id]?.trim();if(!reason||reason.length<3){fail(new Error("解除保全必须填写至少 3 个字符的原因。"));return;}if(!window.confirm("确认解除 Legal Hold？该操作会写入审计日志。"))return;try{await api.post(api.site("/legal-holds/"+encodeURIComponent(id)+"/release"),{reason});ok("Legal Hold 已解除。");data.reload();}catch(e){fail(e);}}
  return <section><div className="section-head"><div><h2>Legal Holds</h2><p>解除需要 Site Admin 权限和书面原因</p></div><label className="check"><input type="checkbox" checked={active} onChange={e=>A(e.target.checked)}/>仅活动保全</label></div>{data.data?.legal_holds.map(h=><article className="panel" key={h.hold_id}><div className="between"><b>{h.released_at?"已解除":"活动中"}</b><small>{dt(h.placed_at)}</small></div><p>Segment <code>{h.segment_id}</code></p><p>Device <code>{h.device_id}</code></p><p>{h.reason}</p><small className="muted">设置人：{h.placed_by}</small>{!h.released_at&&admin(role)&&<form className="form-row" onSubmit={e=>{e.preventDefault();void release(h.hold_id);}}><label>解除原因<input value={reasons[h.hold_id]??""} onChange={e=>R(x=>({...x,[h.hold_id]:e.target.value}))} required minLength={3}/></label><button className="danger">解除保全</button></form>}{h.released_at&&<p className="muted">解除时间 {dt(h.released_at)} · {h.release_reason}</p>}</article>)}<Empty loading={data.loading} empty={!data.loading&&!data.data?.legal_holds.length}/></section>;
 }
+/** Loads audit pages on demand; the API pages by before_id, not offset. */
+function useAuditPages(api:API){
+ const [events,E]=useState<AuditEvent[]>([]);
+ const [cursor,C]=useState<number|null|undefined>(undefined);
+ const [loading,L]=useState(true);
+ const [err,X]=useState("");
+ async function load(next:number|null|undefined){
+  L(true);X("");
+  try{
+   const q=next==null?"/audit?limit=50":"/audit?limit=50&before_id="+next;
+   const page=await api.get<{audit_events:AuditEvent[];next_before_id:number|null}>(api.site(q));
+   E(old=>next==null?page.audit_events:[...old,...page.audit_events]);
+   C(page.next_before_id);
+  }catch(e){X(e instanceof Error?e.message:"加载失败");}
+  finally{L(false);}
+ }
+ useEffect(()=>{void load(undefined);},[api]);
+ return {events,loading,error:err,hasMore:cursor!=null,loadMore:()=>void load(cursor)};
+}
+
 function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
- const users=useFetch(()=>api.get<{users:SiteUser[]}>(api.site("/users")),[api]),audit=useFetch(()=>api.get<{audit_events:AuditEvent[]}>(api.site("/audit?limit=50")),[api]);
+ const users=useFetch(()=>api.get<{users:SiteUser[]}>(api.site("/users")),[api]),audit=useAuditPages(api);
  const [email,E]=useState(""),[name,N]=useState(""),[newRole,R]=useState<Role>("viewer"),[ttl,T]=useState("90"),[token,Token]=useState("");
  if(!admin(role))return <div className="panel"><h2>需要 Site Admin 权限</h2><p className="muted">用户和管理审计仅对 Site Admin 开放。</p></div>;
  async function create(e:FormEvent){e.preventDefault();try{const x=await api.post<{access_token:string}>(api.site("/users"),{email,display_name:name,role:newRole,ttl_days:Number(ttl)});Token(x.access_token);E("");N("");ok("用户创建成功。Token 仅在当前页面显示一次。");users.reload();}catch(x){fail(x);}}
@@ -140,7 +160,7 @@ function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>
  return <section><div className="section-head"><div><h2>用户与审计</h2><p>管理身份生命周期与操作记录</p></div></div>{token&&<div className="alert warning"><div><b>一次性 Access Token</b><p className="token">{token}</p><small>立即安全交付；不会写入浏览器持久存储。</small></div><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(token)}>复制</button><button className="link" onClick={()=>Token("")}>隐藏</button></div>}
  <div className="panel"><h3>创建站点用户</h3><form className="form-row" onSubmit={create}><label>Email<input type="email" value={email} onChange={e=>E(e.target.value)} required/></label><label>显示名称<input value={name} onChange={e=>N(e.target.value)} required/></label><label>角色<select value={newRole} onChange={e=>R(e.target.value as Role)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="site_admin">Site Admin</option></select></label><label>有效期（天）<input type="number" min="1" max="365" value={ttl} onChange={e=>T(e.target.value)} required/></label><button className="primary">创建用户</button></form></div>
  <div className="panel"><h3>站点用户</h3><div className="table-wrap"><table><thead><tr><th>用户</th><th>角色</th><th>状态</th><th>到期时间</th><th>操作</th></tr></thead><tbody>{users.data?.users.map(u=><tr key={u.user_id}><td>{u.display_name}<small>{u.email}</small></td><td>{u.role}</td><td>{u.revoked?"已撤销":"有效"}</td><td>{dt(u.expires_at)}</td><td>{!u.revoked?<button className="link" onClick={()=>void revoke(u.user_id)}>撤销</button>:"—"}</td></tr>)}</tbody></table><Empty loading={users.loading} empty={!users.loading&&!users.data?.users.length}/></div></div>
- <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.data?.audit_events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.data?.audit_events.length}/></div></div></section>;
+ <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.events.length}/></div>{audit.error&&<p className="error">{audit.error}</p>}{audit.hasMore&&<button className="secondary" disabled={audit.loading} onClick={audit.loadMore}>加载更多</button>}</div></section>;
 }
 function PtzPanel({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
  const data=useFetch(()=>api.get<PtzList>(api.site("/ptz")),[api]);
