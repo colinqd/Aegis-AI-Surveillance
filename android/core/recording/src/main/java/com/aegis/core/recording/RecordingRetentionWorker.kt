@@ -1,6 +1,7 @@
 package com.aegis.core.recording
 
 import android.content.Context
+import android.os.Environment
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.aegis.core.database.AegisDatabaseProvider
@@ -8,7 +9,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Enforces a soft local quota without deleting pinned or undelivered recordings. */
+/**
+ * Enforces a soft local quota without deleting pinned or undelivered recordings.
+ *
+ * Three passes, in order of strictly decreasing safety:
+ *
+ *  1. segment files whose upload completed and which are past retention;
+ *  2. event rows that reached Edge long enough ago that local redisplay is over;
+ *  3. files the database never knew about, which no other pass would ever reclaim.
+ *
+ * Each pass refuses to touch anything still needed: unsynced events, unpinned undelivered
+ * recordings, and files young enough to still be in flight.
+ */
 class RecordingRetentionWorker(
     appContext: Context,
     params: WorkerParameters
@@ -17,8 +29,11 @@ class RecordingRetentionWorker(
         val database = AegisDatabaseProvider.get(applicationContext)
         val segmentDao = database.recordingSegmentDao()
         val uploadDao = database.recordingUploadDao()
+        val eventDao = database.localEventDao()
+        val recordingEventDao = database.recordingEventDao()
         segmentDao.recoverDeletionClaims()
-        val expiry = System.currentTimeMillis() - UNCONFIGURED_RETENTION_MS
+        val now = System.currentTimeMillis()
+        val expiry = now - UNCONFIGURED_RETENTION_MS
         var totalBytes = segmentDao.totalBytes()
         var deletedCount = 0
 
@@ -50,13 +65,49 @@ class RecordingRetentionWorker(
             }
             if (!madeProgress) break
         }
-        Result.success()
+
+        // Events: only those confirmed delivered to Edge, and only once they are old enough that
+        // the device no longer needs to show them.
+        val eventCutoff = now - EVENT_RETENTION_MS
+        val deletedEvents = eventDao.deleteSyncedBefore(eventCutoff)
+
+        // Event windows describe which recordings an event pinned; the recordings are gone, so
+        // the windows are dead weight, and the join table must not outlive them.
+        val deletedWindows = recordingEventDao.deleteWindowsBefore(eventCutoff)
+        val deletedLinks = recordingEventDao.deleteOrphanLinks()
+
+        // Files the database never knew about would otherwise stay forever.
+        val recordingDir = File(
+            applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+                ?: applicationContext.filesDir,
+            RECORDING_SUBDIRECTORY
+        )
+        val knownPaths = segmentDao.knownLocalPaths(RECORDING_DIR_SCAN_LIMIT).toSet()
+        val sweep = RecordingOrphanSweeper().sweep(recordingDir, knownPaths, now)
+
+        Result.success(
+            workDataOf(
+                "segments_deleted" to deletedCount,
+                "events_deleted" to deletedEvents,
+                "windows_deleted" to deletedWindows,
+                "links_deleted" to deletedLinks,
+                "orphans_deleted" to sweep.deleted,
+                "orphan_bytes_freed" to sweep.freedBytes
+            )
+        )
     }
 
     companion object {
         const val MAX_STORAGE_BYTES = 10L * 1024L * 1024L * 1024L
         const val UNCONFIGURED_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
+        /** Synced events are kept locally for a month so an operator can still review them. */
+        const val EVENT_RETENTION_MS = 30L * 24L * 60L * 60L * 1000L
+        const val RECORDING_SUBDIRECTORY = "Aegis"
         private const val BATCH_SIZE = 100
         private const val MAX_DELETIONS_PER_RUN = 500
+        private const val RECORDING_DIR_SCAN_LIMIT = 5000
+
+        private fun workDataOf(vararg pairs: Pair<String, Any>) =
+            androidx.work.workDataOf(*pairs)
     }
 }

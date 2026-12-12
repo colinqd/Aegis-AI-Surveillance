@@ -101,6 +101,11 @@ class CameraMonitorService : LifecycleService() {
             }
         }
 
+        if (BuildConfig.DEBUG && intent?.action == ACTION_DEBUG_RUN_RETENTION) {
+            // Retention runs every six hours, so a bench session could not observe it otherwise.
+            RecordingRetentionScheduler.runOnce(applicationContext)
+        }
+
         if (BuildConfig.DEBUG && intent?.action == ACTION_DEBUG_INJECT_MOTION) {
             // Testability hook: a static bench scene produces no motion, so the tracking wiring
             // could never be exercised on a real device. Debug builds only; release builds and
@@ -367,6 +372,8 @@ class CameraMonitorService : LifecycleService() {
         /** Debug-only: runs the detector on an image file and logs the result. */
         const val ACTION_DEBUG_DETECT_IMAGE = "com.aegis.surveillance.action.DEBUG_DETECT_IMAGE"
         const val EXTRA_DEBUG_IMAGE_PATH = "debug_image_path"
+        /** Debug-only: runs the retention worker once so its effect can be observed on a bench. */
+        const val ACTION_DEBUG_RUN_RETENTION = "com.aegis.surveillance.action.DEBUG_RUN_RETENTION"
 
         private const val CHANNEL_ID = "aegis_monitoring"
         private const val NOTIFICATION_ID = 1001

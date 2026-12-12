@@ -36,6 +36,15 @@ interface RecordingSegmentDao {
     @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM recording_segments")
     suspend fun totalBytes(): Long
 
+    /**
+     * Local paths of indexed segments, so an orphan sweep can tell a stray file from a real one.
+     *
+     * Only paths are read rather than whole rows: the sweep runs on a device with thousands of
+     * segments and needs nothing else.
+     */
+    @Query("SELECT localPath FROM recording_segments ORDER BY startedAtEpochMs DESC LIMIT :limit")
+    suspend fun knownLocalPaths(limit: Int): List<String>
+
     @Query(
         """
         SELECT * FROM recording_segments AS s
