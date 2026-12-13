@@ -72,7 +72,7 @@ Aegis 按数据所有权分为三层：
 
 当前 Edge 尚无完整 Organization、Site Registry、中央用户、设备组、人员/人脸库和告警编排表。它们是未来数据域，不得误写为当前已迁移结构。
 
-PostgreSQL 保存查询索引和元数据；MP4 本体写入 NAS 文件卷，不保存为数据库 Blob。0008_site_admin_rbac 是当前文档审查到的迁移链头；部署必须核对实际 Alembic heads 与目标数据库 revision。
+PostgreSQL 保存查询索引和元数据；MP4 本体写入 NAS 文件卷，不保存为数据库 Blob。迁移链头会随修订前移（本文更新时为 `0010_ptz_executor_binding`）；部署必须核对实际 Alembic heads 与目标数据库 revision，不要依赖本文记录的编号。
 
 ## 4. Android Room 数据
 

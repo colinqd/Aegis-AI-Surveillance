@@ -109,7 +109,7 @@ Caddy 的 root CA 保存在其持久化存储中。以下情况会生成**新的
 
 ```powershell
 cd android
-./gradlew :app:assembleDebug -Paegis.edgeBaseUrl=https://192.168.110.228:9443 -Paegis.siteId=test-site-01
+gradle :app:assembleDebug   # the Gradle wrapper is not committed; use a local Gradle 8.x -Paegis.edgeBaseUrl=https://192.168.110.228:9443 -Paegis.siteId=test-site-01
 ```
 
 ## 5. 构建参数
@@ -159,7 +159,7 @@ cd android
 
 ```powershell
 cd android
-./gradlew :app:assembleDebug `
+gradle :app:assembleDebug `  # no wrapper is committed; use a local Gradle 8.x
   -Paegis.edgeBaseUrl=https://192.168.110.228:9443 `
   -Paegis.siteId=test-site-01
 ```

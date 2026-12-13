@@ -86,6 +86,11 @@ jobs:
           bash -n ../../deploy/nas/staging-preflight.sh
           bash -n ../../deploy/nas/tls-check.sh
           bash -n ../../deploy/nas/acceptance.sh
+          bash -n ../../deploy/nas/preflight.sh
+          # A runbook naming a script, module or migration that no longer exists sends the operator
+          # into an error and costs their trust in the rest of the procedure.
+      - name: Check runbook references against the repository
+        run: python ../../deploy/nas/check-runbooks.py
       - name: Build non-root Edge API image
         run: docker build -t aegis-edge-api:ci .
       - name: Exercise private-container PostgreSQL backup and restore
