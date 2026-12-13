@@ -44,6 +44,16 @@ jobs:
             exit 1
           fi
           echo "TLS trust configuration OK"
+      - name: Run unit tests
+        working-directory: android
+        # These suites already existed, but CI only assembled, so a regression in them could merge
+        # green. Instrumented tests need a device and are not run here.
+        run: >
+          gradle :app:testDebugUnitTest
+          :core:recording:testDebugUnitTest
+          :core:network:testDebugUnitTest
+          :core:database:testDebugUnitTest
+
       - name: Assemble debug APK
         working-directory: android
         run: gradle :app:assembleDebug
