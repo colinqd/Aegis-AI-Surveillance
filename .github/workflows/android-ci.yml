@@ -23,6 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install the platform the app compiles against
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
@@ -47,7 +50,7 @@ jobs:
       - name: Run unit tests
         working-directory: android
         # These suites already existed, but CI only assembled, so a regression in them could merge
-        # green. Instrumented tests need a device and are not run here.
+        # green. Migration tests need a device and run in the instrumented-tests job.
         run: >
           gradle :app:testDebugUnitTest
           :core:recording:testDebugUnitTest
@@ -67,3 +70,47 @@ jobs:
             android/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  # Migration tests cannot run on the JVM: they open real database files through Room. They get
+  # their own job so a flaky emulator cannot block the APK everyone actually needs.
+  instrumented-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install the platform the app compiles against
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run database migration tests on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          working-directory: android
+          # -t allows a test-only APK; the modules under test ship no application APK.
+          script: |
+            set -e
+            # Build first: the APK does not exist until this runs.
+            gradle :core:database:assembleDebugAndroidTest
+            # -t allows a test-only APK, which has no application APK of its own.
+            adb install -r -t core/database/build/outputs/apk/androidTest/debug/database-debug-androidTest.apk
+            adb shell am instrument -w com.aegis.core.database.test/androidx.test.runner.AndroidJUnitRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: instrumented-test-results
+          path: android/core/database/build/outputs/androidTest-results/**
+          if-no-files-found: ignore
