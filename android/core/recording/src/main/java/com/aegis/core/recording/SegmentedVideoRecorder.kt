@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -173,11 +174,23 @@ class SegmentedVideoRecorder(
         }
         lastDetectionAtMs = now
         try {
+            val startedAt = SystemClock.elapsedRealtime()
             val detections = detector.detect(image.toBitmap())
+            val elapsed = SystemClock.elapsedRealtime() - startedAt
             if (detections.isNotEmpty()) lastDetectionSeenAtMs = SystemClock.elapsedRealtime()
+            // Inference is the most expensive thing the phone does, and there was no record of how
+            // long it takes on the real camera path - only on the debug hook. Logged so a benchmark
+            // can measure the distribution instead of a single sample.
+            Log.d(
+                TAG_DETECTION,
+                "detection_timing elapsed_ms=" + elapsed + " count=" + detections.size
+            )
             mainHandler.post { callback(detections) }
         } catch (error: Exception) {
-            // Ignored deliberately; see the method contract.
+            // Analysis must never interrupt recording, so this is caught rather than propagated.
+            // It is still logged: a detector that fails every frame would otherwise look exactly
+            // like a scene with nothing in it.
+            Log.w(TAG_DETECTION, "detection_failed " + error.javaClass.simpleName, error)
         }
     }
 
@@ -367,6 +380,7 @@ class SegmentedVideoRecorder(
     }
 
     private companion object {
+        const val TAG_DETECTION = "AegisDetection"
         const val BUFFER_SIZE = 64 * 1024
         const val RETRY_DELAY_MS = 5_000L
         const val STORAGE_CHECK_INTERVAL_MS = 10_000L
