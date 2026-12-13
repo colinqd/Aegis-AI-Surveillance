@@ -49,18 +49,25 @@ def sample(device: str) -> dict:
     entry["battery"] = int(level.group(1)) if level else None
     entry["temp_c"] = round(int(temp.group(1)) / 10, 1) if temp else None
 
-    # Counts since the app started; the caller derives deltas between samples.
-    log = adb(device, "logcat", "-d", "-t", "4000")
+    # `-t N` limits lines, not time: on a busy device 8000 lines of unrelated chatter pushed the
+    # segment records out of the window, so the monitor reported zero segments while the device was
+    # recording normally. The whole buffer is read instead - it is a few megabytes at most, and it
+    # is a ring, so the counts are what is currently held and the caller sums positive deltas.
+    log = adb(device, "logcat", "-d")
     entry["finalized"] = len(re.findall(r"segment_finalized", log))
     entry["uploaded"] = len(re.findall(r"nas_recording_uploaded", log))
     entry["upload_failures"] = len(re.findall(r"nas_recording_upload_failed", log))
     entry["detection_failures"] = len(re.findall(r"detection_failed", log))
     entry["crashes"] = len(re.findall(r"FATAL EXCEPTION", log))
 
-    storage = adb(device, "shell",
-                  "df -m /sdcard/Android/data/com.aegis.surveillance/files 2>/dev/null | tail -1")
+    # `df -m` is not available on every ROM, and the path Android reports differs by version, so a
+    # missing value is recorded rather than treated as zero. The figure is the whole data partition,
+    # which is what retention pressure actually tracks.
+    storage = adb(device, "shell", "df -k /data 2>/dev/null | tail -1")
     fields = storage.split()
-    entry["free_mb"] = int(fields[3]) if len(fields) >= 4 and fields[3].isdigit() else None
+    entry["free_mb"] = (
+        round(int(fields[3]) / 1024) if len(fields) >= 4 and fields[3].isdigit() else None
+    )
 
     return entry
 
@@ -76,6 +83,7 @@ def main() -> int:
     out = Path(args.out)
     deadline = time.time() + args.hours * 3600
     first_pss = None
+    totals: dict = {"last": None}
     print(f"soaking {args.device} for {args.hours}h, sampling every {args.interval}s -> {out}")
 
     while time.time() < deadline:
@@ -94,9 +102,24 @@ def main() -> int:
         with out.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+        # Accumulate positive deltas: a drop means the ring buffer rolled, not that work reversed.
+        previous = totals["last"]
+        for key in ("finalized", "uploaded", "upload_failures", "detection_failures", "crashes"):
+            current = entry.get(key) or 0
+            prior = (previous or {}).get(key) or 0
+            if current >= prior:
+                totals[key] = totals.get(key, 0) + (current - prior)
+            else:
+                # Rolled over; the current value is all we can still see.
+                totals[key] = totals.get(key, 0) + current
+        totals["last"] = entry
+        entry["cumulative"] = {k: v for k, v in totals.items() if k not in ("last",)}
+
         print(f"  {entry['at']} pss={pss} drift={drift} battery={entry.get('battery')} "
-              f"seg={entry.get('finalized')} up={entry.get('uploaded')} "
-              f"fail={entry.get('upload_failures')} crash={entry.get('crashes')}", flush=True)
+              f"seg_total={entry['cumulative'].get('finalized', 0)} "
+              f"up_total={entry['cumulative'].get('uploaded', 0)} "
+              f"fail={entry['cumulative'].get('upload_failures', 0)} "
+              f"crash={entry['cumulative'].get('crashes', 0)}", flush=True)
 
         time.sleep(args.interval)
 
