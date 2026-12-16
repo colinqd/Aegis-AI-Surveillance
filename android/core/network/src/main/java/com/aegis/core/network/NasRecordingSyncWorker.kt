@@ -96,6 +96,7 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
                         response.isSuccessful -> {
                             uploadDao.markUploaded(
                                 job.segmentId, System.currentTimeMillis(), endpoint.encodedPath)
+                            DeviceSyncScheduler.enqueueEventSync(applicationContext, append = true)
                             Log.i(TAG, "nas_recording_uploaded segment_id=" + job.segmentId +
                                 " bytes=" + segment.sizeBytes)
                         }
@@ -121,6 +122,7 @@ class NasRecordingSyncWorker(appContext: Context, params: WorkerParameters) :
                     ReconcileOutcome.UPLOADED -> {
                         uploadDao.markUploaded(
                             job.segmentId, System.currentTimeMillis(), endpoint.encodedPath)
+                        DeviceSyncScheduler.enqueueEventSync(applicationContext, append = true)
                         Log.i(TAG, "nas_recording_uploaded segment_id=" + job.segmentId +
                             " reconciled=true")
                     }

@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.network.DeviceSyncScheduler
 import com.aegis.core.network.NasDeviceEnrollmentClient
 import com.aegis.core.network.NasSyncConfig
@@ -149,15 +150,32 @@ class MainActivity : ComponentActivity() {
         }
         configuredSection.addView(configuredSummary, matchWidth())
         syncNowButton = Button(this).apply {
-            text = "立即同步待上传录像"
+            text = "重试失败任务并立即同步"
             setOnClickListener {
-                NasSyncScheduler.enqueue(applicationContext)
-                nasStatusView.text = "已提交同步任务。请稍后检查 NAS 文件和上传任务状态。"
                 isEnabled = false
-                postDelayed({ isEnabled = true }, 3_000)
+                activityScope.launch {
+                    try {
+                        val retried = NasSyncScheduler.retryFailedAndEnqueue(applicationContext)
+                        nasStatusView.text = if (retried > 0) {
+                            "已重新排队 $retried 个失败任务，并提交同步。请稍后检查 NAS 文件和上传状态。"
+                        } else {
+                            "已提交同步任务；没有需要重新排队的失败任务。"
+                        }
+                    } catch (error: Exception) {
+                        nasStatusView.text = "无法重新排队失败任务：${error.message ?: error.javaClass.simpleName}"
+                    } finally {
+                        postDelayed({ isEnabled = true }, 3_000)
+                    }
+                }
             }
         }
         configuredSection.addView(syncNowButton, matchWidth())
+        configuredSection.addView(Button(this).apply {
+            text = "更新设备令牌 / Edge 地址"
+            setOnClickListener {
+                NasSyncConfigStore.load(applicationContext)?.let(::showCredentialUpdateDialog)
+            }
+        }, matchWidth())
 
         configuredSection.addView(TextView(this).apply {
             text = "云台控制"
@@ -316,6 +334,52 @@ class MainActivity : ComponentActivity() {
         summary.text = "Edge：${config.baseUrl}\nSite ID：${config.siteId}\nDevice ID：${config.deviceId}\n设备令牌：已在 Android Keystore 保护下保存"
     }
 
+    private fun showCredentialUpdateDialog(current: NasSyncConfig) {
+        val padding = dp(20)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, dp(8), padding, 0)
+        }
+        val urlInput = addInput(
+            layout, "Edge HTTPS 地址", "https://nas.example.com",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        ).apply { setText(current.baseUrl) }
+        val tokenInput = addInput(
+            layout, "新设备令牌（留空则只更新地址）", "管理员轮换后安全复制的新 token",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("更新设备凭据")
+            .setMessage("同一设备和站点可直接更新；本地录像与上传队列不会被清除。")
+            .setView(layout)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val newUrl = urlInput.text.toString().trim().trimEnd('/')
+                val newToken = tokenInput.text.toString().trim()
+                if (newUrl.isBlank()) {
+                    nasStatusView.text = "Edge 地址不能为空。"
+                    return@setPositiveButton
+                }
+                if (newToken.isNotEmpty() && newToken.length < 24) {
+                    nasStatusView.text = "新设备令牌长度不足，未保存任何修改。"
+                    return@setPositiveButton
+                }
+                try {
+                    NasSyncConfigStore.save(
+                        applicationContext,
+                        current.copy(baseUrl = newUrl, bearerToken = newToken.ifBlank { current.bearerToken })
+                    )
+                    NasSyncScheduler.enqueue(applicationContext)
+                    DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
+                    renderNasConfiguration(NasSyncConfigStore.load(applicationContext))
+                    nasStatusView.text = "设备配置已保存，本地数据库与录像文件保持不变。"
+                } catch (error: Exception) {
+                    nasStatusView.text = "配置无效：${error.message ?: error.javaClass.simpleName}"
+                }
+            }
+            .show()
+    }
+
     private fun registerDevice() {
         val baseUrl = baseUrlInput.text.toString().trim()
         val siteId = siteIdInput.text.toString().trim()
@@ -327,10 +391,25 @@ class MainActivity : ComponentActivity() {
         }
 
         registerButton.isEnabled = false
-        nasStatusView.text = "正在连接 Edge 并登记设备……"
+        nasStatusView.text = "正在检查本地未同步证据并连接 Edge……"
 
         activityScope.launch {
             try {
+                val previous = NasSyncConfigStore.load(applicationContext)
+                val enrollmentSiteCandidate = siteId.trim()
+                if (previous != null && !enrollmentSiteCandidate.equals(previous.siteId, ignoreCase = true)) {
+                    val database = AegisDatabaseProvider.get(applicationContext)
+                    val localOnly = database.recordingUploadDao().countLocalOnlySegments()
+                    val unsyncedEvents = database.localEventDao().countUnsynced()
+                    val unconfirmedLinks = database.recordingEventDao().countUnconfirmedEdgeLinks()
+                    if (localOnly + unsyncedEvents + unconfirmedLinks > 0) {
+                        throw IllegalStateException(
+                            "切换站点前仍有 $localOnly 段未上传录像、" +
+                                "$unsyncedEvents 个未同步事件和 $unconfirmedLinks 条未确认关联。" +
+                                "请先恢复原 Edge 并完成同步；本地数据库和令牌未被修改。"
+                        )
+                    }
+                }
                 val enrollment = NasDeviceEnrollmentClient.enroll(
                     context = applicationContext,
                     baseUrlInput = baseUrl,
@@ -345,17 +424,33 @@ class MainActivity : ComponentActivity() {
                     deviceId = enrollment.deviceId,
                     bearerToken = enrollment.deviceToken
                 )
+                val identityChanged = previous != null &&
+                    (previous.deviceId != config.deviceId || previous.siteId != config.siteId)
+                if (identityChanged) {
+                    val database = AegisDatabaseProvider.get(applicationContext)
+                    val localOnly = database.recordingUploadDao().countLocalOnlySegments()
+                    val unsyncedEvents = database.localEventDao().countUnsynced()
+                    val unconfirmedLinks = database.recordingEventDao().countUnconfirmedEdgeLinks()
+                    if (localOnly + unsyncedEvents + unconfirmedLinks > 0) {
+                        throw IllegalStateException(
+                            "切换设备或站点前仍有 $localOnly 段未上传录像、" +
+                                "$unsyncedEvents 个未同步事件和 $unconfirmedLinks 条未确认关联。" +
+                                "请先恢复原 Edge 并完成同步；本地数据库和令牌未被修改。"
+                        )
+                    }
+                }
                 NasSyncConfigStore.save(applicationContext, config)
                 enrollmentCodeInput.text?.clear()
 
-                // WAITING_CONFIG rows are already eligible in RecordingUploadDao.due().
-                // Enqueueing the worker now resumes all existing local recording jobs.
-                NasSyncScheduler.enqueue(applicationContext)
+                // A successful enrollment may have fixed the credential problem that caused
+                // permanent-looking upload failures. Preserve the local database and retry them.
+                val retried = NasSyncScheduler.retryFailedAndEnqueue(applicationContext)
                 DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
                 DeviceSyncScheduler.enqueueEventSync(applicationContext)
                 renderNasConfiguration(config)
                 nasStatusView.text = if (enrollment.siteId.equals(siteId, ignoreCase = true)) {
-                    "设备注册成功。已有录像上传任务已加入同步队列。"
+                    "设备注册成功。已有录像上传任务已加入同步队列" +
+                        if (retried > 0) "，并重新排队 $retried 个失败任务。" else "。"
                 } else {
                     "设备注册成功，但注册码所属站点与输入的 Site ID 不同。已采用服务端返回的 Site ID：" +
                         enrollment.siteId + "。请核对站点后再继续。"

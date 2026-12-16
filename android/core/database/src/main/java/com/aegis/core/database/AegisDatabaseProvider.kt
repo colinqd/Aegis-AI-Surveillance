@@ -19,7 +19,8 @@ object AegisDatabaseProvider {
                 .addMigrations(
                     AegisMigrations.MIGRATION_1_2,
                     AegisMigrations.MIGRATION_2_3,
-                    AegisMigrations.MIGRATION_3_4
+                    AegisMigrations.MIGRATION_3_4,
+                    AegisMigrations.MIGRATION_4_5
                 )
                 .build()
                 .also { instance = it }
@@ -105,6 +106,14 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         db.execSQL("ALTER TABLE local_events ADD COLUMN confidence REAL")
         db.execSQL("ALTER TABLE local_events ADD COLUMN modelId TEXT")
         db.execSQL("ALTER TABLE local_events ADD COLUMN modelVersion TEXT")
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Null means the relationship still needs to be reported to Edge. Existing links are
+        // deliberately left null: they were created locally but never acknowledged remotely.
+        db.execSQL("ALTER TABLE recording_event_segments ADD COLUMN edgeLinkedAtEpochMs INTEGER")
     }
 }
 }

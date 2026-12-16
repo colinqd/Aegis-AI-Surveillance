@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         RecordingEventSegment::class,
         RecordingUploadJob::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class AegisDatabase : RoomDatabase() {

@@ -21,7 +21,7 @@ data class OrphanSweepResult(
  *
  *  - only files inside the recording directory are touched;
  *  - only `*.mp4` files are considered;
- *  - a file is kept if any known segment path refers to it;
+ *  - a file is kept if any known segment path refers to it or its segment ID is indexed;
  *  - a file modified within [graceMs] is kept, because it may be the segment being written now.
  */
 class RecordingOrphanSweeper(
@@ -29,7 +29,12 @@ class RecordingOrphanSweeper(
     private val maxDeletions: Int = DEFAULT_MAX_DELETIONS
 ) {
 
-    fun sweep(directory: File, knownPaths: Set<String>, nowMs: Long = System.currentTimeMillis()): OrphanSweepResult {
+    fun sweep(
+        directory: File,
+        knownPaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis(),
+        indexedSegmentIds: ((List<String>) -> List<String>)? = null
+    ): OrphanSweepResult {
         if (!directory.isDirectory) return OrphanSweepResult(0, 0, 0)
 
         val knownFiles = knownPaths.mapNotNull { path ->
@@ -38,6 +43,13 @@ class RecordingOrphanSweeper(
 
         val candidates = directory.listFiles { file -> file.isFile && file.extension.equals("mp4", true) }
             ?: return OrphanSweepResult(0, 0, 0)
+        val agedCandidates = candidates.filter { nowMs - it.lastModified() >= graceMs }
+        val indexedFiles = mutableSetOf<String>()
+        if (indexedSegmentIds != null) {
+            agedCandidates.map { it.nameWithoutExtension }
+                .chunked(ID_LOOKUP_BATCH_SIZE)
+                .forEach { ids -> indexedFiles += indexedSegmentIds(ids).toSet() }
+        }
 
         var deleted = 0
         var freed = 0L
@@ -47,6 +59,9 @@ class RecordingOrphanSweeper(
             if (nowMs - file.lastModified() < graceMs) continue
             val canonical = runCatching { file.canonicalFile }.getOrNull() ?: continue
             if (canonical in knownFiles) continue
+            // A limited knownPaths set is not proof that an older row is absent. When a database
+            // lookup is supplied, an exact segment-ID match always wins over orphan cleanup.
+            if (file.nameWithoutExtension in indexedFiles) continue
 
             val size = file.length()
             if (file.delete()) {
@@ -61,5 +76,6 @@ class RecordingOrphanSweeper(
         /** Long enough to cover a full segment plus finalisation and hashing. */
         const val DEFAULT_GRACE_MS = 10L * 60L * 1000L
         private const val DEFAULT_MAX_DELETIONS = 200
+        private const val ID_LOOKUP_BATCH_SIZE = 500
     }
 }

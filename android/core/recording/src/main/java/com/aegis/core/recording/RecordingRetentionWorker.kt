@@ -5,6 +5,7 @@ import android.os.Environment
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.aegis.core.database.AegisDatabaseProvider
+import com.aegis.core.database.RecordingUploadJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -45,6 +46,21 @@ class RecordingRetentionWorker(
         segmentDao.recoverDeletionClaims()
         val now = System.currentTimeMillis()
         val expiry = now - UNCONFIGURED_RETENTION_MS
+
+        // Event pins are temporary local protection, not a second permanent archive. Release
+        // only links whose event, media and Edge association are all confirmed. Capacity mode
+        // then releases oldest confirmed pins until the protected soft cap is met; unconfirmed
+        // evidence is never included in that eviction set.
+        segmentDao.releaseSyncedPins(now - EVENT_RETENTION_MS, PIN_RELEASE_BATCH_SIZE)
+        var pinBudgetRounds = 0
+        while (segmentDao.pinnedBytes() > RollingRetention.DEFAULT_MAX_PROTECTED_BYTES &&
+            pinBudgetRounds < MAX_PIN_RELEASE_ROUNDS
+        ) {
+            val released = segmentDao.releaseSyncedPins(null, PIN_RELEASE_BATCH_SIZE)
+            if (released == 0) break
+            pinBudgetRounds++
+        }
+
         var totalBytes = segmentDao.totalBytes()
         var deletedCount = 0
 
@@ -61,7 +77,16 @@ class RecordingRetentionWorker(
             for (segment in candidates) {
                 // Atomically reserve the row so an event pin or upload cannot race deletion.
                 if (segmentDao.claimForDeletion(segment.segmentId) == 0) continue
+                val jobState = uploadDao.stateForSegment(segment.segmentId)
                 val file = File(segment.localPath)
+                val safeToRemove = jobState == RecordingUploadJob.STATE_UPLOADED ||
+                    (jobState == RecordingUploadJob.STATE_MISSING_LOCAL_FILE && !file.exists())
+                if (!safeToRemove) {
+                    // The job changed after the candidate query, or a file given up as missing has
+                    // reappeared. Never delete it merely because it looked eligible a moment ago.
+                    segmentDao.recoverDeletionClaims()
+                    continue
+                }
                 if (file.exists() && !file.delete()) {
                     segmentDao.recoverDeletionClaims()
                     continue
@@ -116,8 +141,13 @@ class RecordingRetentionWorker(
                 ?: applicationContext.filesDir,
             RECORDING_SUBDIRECTORY
         )
-        val knownPaths = segmentDao.knownLocalPaths(RECORDING_DIR_SCAN_LIMIT).toSet()
-        val sweep = RecordingOrphanSweeper().sweep(recordingDir, knownPaths, now)
+        // Check every aged candidate's segment ID by primary-key lookup. A bounded list of
+        // recent paths is not proof that an older database row is absent.
+        val sweep = RecordingOrphanSweeper().sweep(
+            directory = recordingDir,
+            nowMs = now,
+            indexedSegmentIds = segmentDao::indexedSegmentIds
+        )
 
         RecordingRetentionScheduler.recordSweep(applicationContext)
 
@@ -143,7 +173,8 @@ class RecordingRetentionWorker(
         const val RECORDING_SUBDIRECTORY = "Aegis"
         private const val BATCH_SIZE = 100
         private const val MAX_DELETIONS_PER_RUN = 500
-        private const val RECORDING_DIR_SCAN_LIMIT = 5000
+        private const val PIN_RELEASE_BATCH_SIZE = 100
+        private const val MAX_PIN_RELEASE_ROUNDS = 10
         private const val EXISTING_RETENTION_SCAN_LIMIT = 500
         /** Detection times this far back are still worth protecting footage for. */
         private const val ROLLING_LOOKBACK_MS = 24L * 60L * 60L * 1000L

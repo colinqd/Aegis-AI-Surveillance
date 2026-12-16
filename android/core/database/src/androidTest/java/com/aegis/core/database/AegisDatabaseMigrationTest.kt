@@ -102,10 +102,11 @@ class AegisDatabaseMigrationTest {
         }.close()
 
         helper.runMigrationsAndValidate(
-            dbName, 4, true,
+            dbName, 5, true,
             AegisMigrations.MIGRATION_1_2,
             AegisMigrations.MIGRATION_2_3,
-            AegisMigrations.MIGRATION_3_4
+            AegisMigrations.MIGRATION_3_4,
+            AegisMigrations.MIGRATION_4_5
         ).use { db ->
             db.query("SELECT eventId, eventType, syncState FROM local_events").use { cursor ->
                 assertEquals("the pre-upgrade event must survive", 1, cursor.count)
@@ -123,10 +124,11 @@ class AegisDatabaseMigrationTest {
         openAtVersion(1) { db -> createVersion1(db) }.close()
 
         helper.runMigrationsAndValidate(
-            dbName, 4, true,
+            dbName, 5, true,
             AegisMigrations.MIGRATION_1_2,
             AegisMigrations.MIGRATION_2_3,
-            AegisMigrations.MIGRATION_3_4
+            AegisMigrations.MIGRATION_3_4,
+            AegisMigrations.MIGRATION_4_5
         ).use { db ->
             val tables = mutableSetOf<String>()
             db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
@@ -151,10 +153,11 @@ class AegisDatabaseMigrationTest {
         openAtVersion(1) { db -> createVersion1(db) }.close()
 
         helper.runMigrationsAndValidate(
-            dbName, 4, true,
+            dbName, 5, true,
             AegisMigrations.MIGRATION_1_2,
             AegisMigrations.MIGRATION_2_3,
-            AegisMigrations.MIGRATION_3_4
+            AegisMigrations.MIGRATION_3_4,
+            AegisMigrations.MIGRATION_4_5
         ).use { db ->
             db.query(
                 """
@@ -176,17 +179,19 @@ class AegisDatabaseMigrationTest {
         // The real builder must open a database this test migrated, not just the helper.
         openAtVersion(1) { db -> createVersion1(db) }.close()
         helper.runMigrationsAndValidate(
-            dbName, 4, true,
+            dbName, 5, true,
             AegisMigrations.MIGRATION_1_2,
             AegisMigrations.MIGRATION_2_3,
-            AegisMigrations.MIGRATION_3_4
+            AegisMigrations.MIGRATION_3_4,
+            AegisMigrations.MIGRATION_4_5
         ).close()
 
         val database = Room.databaseBuilder(context, AegisDatabase::class.java, dbName)
             .addMigrations(
                 AegisMigrations.MIGRATION_1_2,
                 AegisMigrations.MIGRATION_2_3,
-                AegisMigrations.MIGRATION_3_4
+                AegisMigrations.MIGRATION_3_4,
+                AegisMigrations.MIGRATION_4_5
             )
             .build()
         try {

@@ -69,6 +69,7 @@ class CameraMonitorService : LifecycleService() {
         // A missing model leaves aiActive false; the motion path keeps working.
         objectDetector = AegisObjectDetector.create(applicationContext)
         AegisRuntimeStatus.aiActive = objectDetector != null
+        AegisRuntimeStatus.markCameraStarting()
         DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
         // Flush anything that was detected before the process was last killed.
         DeviceSyncScheduler.enqueueEventSync(applicationContext)
@@ -182,12 +183,13 @@ class CameraMonitorService : LifecycleService() {
                 lifecycleOwner = this,
                 onSegmentFinalized = ::onSegmentFinalized,
                 onError = ::onRecorderError,
+                onCameraReady = AegisRuntimeStatus::markCameraReady,
+                onRecordingStarting = AegisRuntimeStatus::markCameraStarting,
+                onRecordingStarted = AegisRuntimeStatus::markRecordingStarted,
                 onMotionReading = ::onMotionDetected,
                 objectDetector = objectDetector,
                 onObjectDetected = ::onObjectDetected
             ).also { it.start() }
-            AegisRuntimeStatus.cameraActive = true
-            AegisRuntimeStatus.recordingActive = true
             DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
         }
         return START_STICKY
@@ -220,8 +222,16 @@ class CameraMonitorService : LifecycleService() {
         }
     }
 
-    private fun onRecorderError(message: String) {
+    private fun onRecorderError(message: String, cameraFailure: Boolean) {
         Log.e(TAG, message)
+        val lowStorage = message.startsWith("recording_paused_low_storage") ||
+            message.startsWith("recording_stopped_low_storage")
+        if (lowStorage) {
+            AegisRuntimeStatus.markLowStorage()
+        } else {
+            AegisRuntimeStatus.markRecorderError(cameraFailure)
+        }
+        DeviceSyncScheduler.enqueueHeartbeat(applicationContext)
     }
 
     /**

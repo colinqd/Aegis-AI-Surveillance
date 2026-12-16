@@ -15,11 +15,22 @@ import android.os.BatteryManager
  * component is running in this process.
  */
 object AegisRuntimeStatus {
-    @Volatile
-    var cameraActive: Boolean = false
+    const val CAMERA_STARTING = "starting"
+    const val CAMERA_OK = "ok"
+    const val CAMERA_ERROR = "error"
+    const val RECORDING_STARTING = "starting"
+    const val RECORDING_OK = "ok"
+    const val RECORDING_LOW_STORAGE = "low_storage"
+    const val RECORDING_ERROR = "error"
+    const val RECORDING_IDLE = "idle"
 
     @Volatile
-    var recordingActive: Boolean = false
+    var cameraState: String = CAMERA_STARTING
+        private set
+
+    @Volatile
+    var recordingState: String = RECORDING_IDLE
+        private set
 
     @Volatile
     var aiActive: Boolean = false
@@ -27,9 +38,32 @@ object AegisRuntimeStatus {
     @Volatile
     var ptzActive: Boolean = false
 
-    fun cameraStatus(): String = if (cameraActive) "ok" else "unavailable"
+    fun markCameraStarting() {
+        cameraState = CAMERA_STARTING
+        recordingState = RECORDING_STARTING
+    }
 
-    fun recordingStatus(): String = if (recordingActive) "ok" else "idle"
+    fun markCameraReady() {
+        cameraState = CAMERA_OK
+    }
+
+    fun markRecordingStarted() {
+        cameraState = CAMERA_OK
+        recordingState = RECORDING_OK
+    }
+
+    fun markLowStorage() {
+        recordingState = RECORDING_LOW_STORAGE
+    }
+
+    fun markRecorderError(cameraFailure: Boolean) {
+        if (cameraFailure) cameraState = CAMERA_ERROR
+        recordingState = RECORDING_ERROR
+    }
+
+    fun cameraStatus(): String = cameraState
+
+    fun recordingStatus(): String = recordingState
 
     fun aiStatus(): String = if (aiActive) "ok" else "disabled"
 
@@ -38,8 +72,8 @@ object AegisRuntimeStatus {
     fun ptzStatus(): String = if (ptzActive) "ok" else "not_available"
 
     fun reset() {
-        cameraActive = false
-        recordingActive = false
+        cameraState = CAMERA_STARTING
+        recordingState = RECORDING_IDLE
         aiActive = false
         ptzActive = false
     }

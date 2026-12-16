@@ -36,6 +36,9 @@ interface LocalEventDao {
     @Query("SELECT COUNT(*) FROM local_events WHERE syncState = 'pending'")
     suspend fun countPending(): Int
 
+    @Query("SELECT COUNT(*) FROM local_events WHERE syncState != 'synced'")
+    suspend fun countUnsynced(): Int
+
     /**
      * Timestamps of events that represent an accepted detection.
      *

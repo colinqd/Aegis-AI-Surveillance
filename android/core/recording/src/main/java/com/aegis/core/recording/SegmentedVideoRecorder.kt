@@ -51,7 +51,10 @@ class SegmentedVideoRecorder(
     private val lifecycleOwner: LifecycleOwner,
     private val policy: RecordingPolicy = RecordingPolicy(),
     private val onSegmentFinalized: (FinalizedSegment) -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (String, Boolean) -> Unit,
+    private val onCameraReady: () -> Unit = {},
+    private val onRecordingStarting: () -> Unit = {},
+    private val onRecordingStarted: () -> Unit = {},
     /** Receives a normalised motion score when the analysis stream sees visible change. */
     private val onMotionReading: ((MotionReading) -> Unit)? = null,
     /** Runs on analysed frames, throttled; null disables AI inference entirely. */
@@ -115,10 +118,15 @@ class SegmentedVideoRecorder(
                 provider.unbindAll()
                 bindCamera(provider, capture, analysis)
                 videoCapture = capture
+                onCameraReady()
                 startNextSegment()
                 scheduleStorageChecks()
             } catch (error: Exception) {
-                reportError("camera_bind_failed: ${error.message ?: error.javaClass.simpleName}")
+                reportError(
+                    "camera_bind_failed: ${error.message ?: error.javaClass.simpleName}",
+                    cameraFailure = true,
+                    retry = true
+                )
             }
         }, mainExecutor)
     }
@@ -239,14 +247,17 @@ class SegmentedVideoRecorder(
             "Aegis"
         )
         if (!directory.exists() && !directory.mkdirs()) {
-            reportError("recording_directory_unavailable")
+            reportError("recording_directory_unavailable", cameraFailure = false, retry = true)
             return
         }
 
         val availableBytes = storageGuard.availableBytes(directory)
         if (!storageGuard.canResume(availableBytes)) {
             waitingForStorage = true
-            reportError("recording_paused_low_storage available_bytes=$availableBytes")
+            reportError(
+                "recording_paused_low_storage available_bytes=$availableBytes",
+                cameraFailure = false
+            )
             rolloverTask?.let(mainHandler::removeCallbacks)
             rolloverTask = Runnable { startNextSegment() }.also {
                 mainHandler.postDelayed(it, STORAGE_RETRY_DELAY_MS)
@@ -254,6 +265,7 @@ class SegmentedVideoRecorder(
             return
         }
         waitingForStorage = false
+        onRecordingStarting()
         val segmentId = UUID.randomUUID().toString()
         val file = File(directory, "$segmentId.mp4")
         val output = FileOutputOptions.Builder(file).build()
@@ -263,12 +275,19 @@ class SegmentedVideoRecorder(
             activeRecording = capture.output
                 .prepareRecording(appContext, output)
                 .start(mainExecutor) { event ->
+                    if (event is VideoRecordEvent.Start) {
+                        onRecordingStarted()
+                        return@start
+                    }
                     if (event !is VideoRecordEvent.Finalize) return@start
                     activeRecording = null
                     rolloverTask = null
                     if (event.hasError()) {
                         file.delete()
-                        reportError("recording_finalize_error_${event.error}")
+                        reportError(
+                            "recording_finalize_error_${event.error}",
+                            cameraFailure = false
+                        )
                         if (stopping.get()) ioExecutor.shutdown()
                         else mainHandler.postDelayed({ startNextSegment() }, RETRY_DELAY_MS)
                     } else {
@@ -285,7 +304,12 @@ class SegmentedVideoRecorder(
             mainHandler.postDelayed(task, policy.segmentSeconds * 1000L)
         } catch (error: Exception) {
             file.delete()
-            reportError("recording_start_failed: ${error.message ?: error.javaClass.simpleName}")
+            activeRecording = null
+            reportError(
+                "recording_start_failed: ${error.message ?: error.javaClass.simpleName}",
+                cameraFailure = false,
+                retry = true
+            )
         }
     }
 
@@ -301,7 +325,10 @@ class SegmentedVideoRecorder(
                 val available = storageGuard.availableBytes(directory)
                 if (activeRecording != null && storageGuard.shouldStop(available)) {
                     waitingForStorage = true
-                    reportError("recording_stopped_low_storage available_bytes=$available")
+                    reportError(
+                        "recording_stopped_low_storage available_bytes=$available",
+                        cameraFailure = false
+                    )
                     activeRecording?.stop()
                 } else if (activeRecording == null && waitingForStorage && storageGuard.canResume(available)) {
                     rolloverTask?.let(mainHandler::removeCallbacks)
@@ -353,7 +380,10 @@ class SegmentedVideoRecorder(
                 mainHandler.post { onSegmentFinalized(segment) }
             } catch (error: Exception) {
                 mainHandler.post {
-                    reportError("segment_hash_failed: ${error.message ?: error.javaClass.simpleName}")
+                    reportError(
+                        "segment_hash_failed: ${error.message ?: error.javaClass.simpleName}",
+                        cameraFailure = false
+                    )
                 }
             }
         }
@@ -373,9 +403,26 @@ class SegmentedVideoRecorder(
         }
     }
 
-    private fun reportError(message: String) {
+    private fun reportError(
+        message: String,
+        cameraFailure: Boolean,
+        retry: Boolean = false
+    ) {
         mainHandler.post {
-            if (!stopping.get()) onError(message)
+            if (stopping.get()) return@post
+            onError(message, cameraFailure)
+            if (retry && started) {
+                mainHandler.postDelayed({
+                    if (stopping.get()) return@postDelayed
+                    if (videoCapture == null) {
+                        // Recreate the whole CameraX use case after a provider/bind failure.
+                        started = false
+                        start()
+                    } else if (activeRecording == null) {
+                        startNextSegment()
+                    }
+                }, RETRY_DELAY_MS)
+            }
         }
     }
 

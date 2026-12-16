@@ -50,7 +50,9 @@ data class RecordingEventWindow(
 data class RecordingEventSegment(
     val eventId: String,
     val segmentId: String,
-    val linkedAtEpochMs: Long = System.currentTimeMillis()
+    val linkedAtEpochMs: Long = System.currentTimeMillis(),
+    /** Null until Edge has acknowledged this exact event/segment relationship. */
+    val edgeLinkedAtEpochMs: Long? = null
 )
 
 @Entity(

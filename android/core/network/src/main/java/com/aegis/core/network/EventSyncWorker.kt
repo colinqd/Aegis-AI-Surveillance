@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.aegis.core.database.AegisDatabaseProvider
 import com.aegis.core.database.LocalEvent
+import com.aegis.core.database.RecordingEventSegment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -30,12 +31,9 @@ class EventSyncWorker(appContext: Context, params: WorkerParameters) :
             Log.i(TAG, "event_sync_skipped reason=configuration_missing")
             return@withContext Result.success()
         }
-        val dao = AegisDatabaseProvider.get(applicationContext).localEventDao()
+        val database = AegisDatabaseProvider.get(applicationContext)
+        val dao = database.localEventDao()
         val events = dao.pending(BATCH_SIZE)
-        if (events.isEmpty()) {
-            Log.i(TAG, "event_sync_queue_idle")
-            return@withContext Result.success()
-        }
 
         var shouldRetry = false
         for (event in events) {
@@ -53,6 +51,33 @@ class EventSyncWorker(appContext: Context, params: WorkerParameters) :
                     Log.w(TAG, "event_retry_pending event_id=" + event.eventId)
                 }
             }
+        }
+
+        val links = database.recordingEventDao().pendingEdgeLinks(LINK_BATCH_SIZE)
+        val linksByEvent = links.groupBy { it.eventId }
+        for ((eventId, eventLinks) in linksByEvent) {
+            when (linkRecordings(config, eventId, eventLinks.map { it.segmentId })) {
+                Outcome.ACCEPTED -> {
+                    database.recordingEventDao().markEdgeLinked(
+                        eventId, eventLinks.map { it.segmentId }, System.currentTimeMillis()
+                    )
+                    Log.i(TAG, "event_recording_links_synced event_id=$eventId count=${eventLinks.size}")
+                }
+                Outcome.REJECTED -> {
+                    // Keep the links unacknowledged. A transient Edge inconsistency or a segment
+                    // still settling should not be marked complete; the periodic worker retries.
+                    shouldRetry = true
+                    Log.e(TAG, "event_recording_links_rejected event_id=$eventId count=${eventLinks.size}")
+                }
+                Outcome.RETRY -> {
+                    shouldRetry = true
+                    Log.w(TAG, "event_recording_links_retry event_id=$eventId count=${eventLinks.size}")
+                }
+            }
+        }
+
+        if (events.isEmpty() && links.isEmpty()) {
+            Log.i(TAG, "event_sync_queue_idle")
         }
         if (shouldRetry) Result.retry() else Result.success()
     }
@@ -98,10 +123,41 @@ class EventSyncWorker(appContext: Context, params: WorkerParameters) :
         }
     }
 
+    private fun linkRecordings(
+        config: NasSyncConfig,
+        eventId: String,
+        segmentIds: List<String>
+    ): Outcome {
+        val payload = JSONObject().apply {
+            put("segment_ids", org.json.JSONArray(segmentIds))
+        }.toString()
+        val request = Request.Builder()
+            .url(EdgeEndpoints.eventRecordings(config.baseUrl, eventId))
+            .post(payload.toRequestBody(EdgeHttp.json))
+            .header("Authorization", "Bearer ${config.bearerToken}")
+            .header("X-Device-ID", config.deviceId)
+            .build()
+        return try {
+            EdgeHttp.client.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> Outcome.ACCEPTED
+                    response.code == 408 || response.code == 429 || response.code >= 500 -> Outcome.RETRY
+                    // 404 can mean the event/segment has not settled at Edge yet, but also a
+                    // permanently wrong scope. Keep it retryable until explicit reconciliation.
+                    response.code == 404 || response.code == 409 -> Outcome.RETRY
+                    else -> Outcome.REJECTED
+                }
+            }
+        } catch (error: IOException) {
+            Outcome.RETRY
+        }
+    }
+
     private enum class Outcome { ACCEPTED, REJECTED, RETRY }
 
     companion object {
         private const val TAG = "AegisEventSync"
         private const val BATCH_SIZE = 20
+        private const val LINK_BATCH_SIZE = 200
     }
 }

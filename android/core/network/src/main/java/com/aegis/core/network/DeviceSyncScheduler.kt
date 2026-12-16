@@ -42,13 +42,16 @@ object DeviceSyncScheduler {
             .enqueueUniqueWork(HEARTBEAT_ONE_SHOT, ExistingWorkPolicy.REPLACE, request)
     }
 
-    fun enqueueEventSync(context: Context) {
+    fun enqueueEventSync(context: Context, append: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<EventSyncWorker>()
             .setConstraints(networkConstraint)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(EVENT_ONE_SHOT, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            EVENT_ONE_SHOT,
+            if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+            request
+        )
     }
 
     // WorkManager requires at least 15 minutes for periodic work.

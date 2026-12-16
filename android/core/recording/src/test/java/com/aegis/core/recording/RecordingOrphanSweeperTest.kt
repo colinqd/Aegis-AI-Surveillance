@@ -40,6 +40,35 @@ class RecordingOrphanSweeperTest {
     }
 
     @Test
+    fun keepsIndexedFileEvenWhenRecentPathListIsIncomplete() {
+        val dir = folder.root
+        val oldSegment = file("11111111-1111-4111-8111-111111111111.mp4")
+        val result = RecordingOrphanSweeper().sweep(
+            directory = dir,
+            indexedSegmentIds = { ids ->
+                // Simulates a database lookup independent of the worker's old 5000-path prefetch.
+                ids.filter { it == oldSegment.nameWithoutExtension }
+            }
+        )
+
+        assertEquals(0, result.deleted)
+        assertTrue("an indexed old segment is not an orphan", oldSegment.exists())
+    }
+
+    @Test
+    fun deletesTrulyUnknownFileWhenDatabaseLookupReturnsNoRows() {
+        val dir = folder.root
+        val stray = file("unknown.mp4")
+        val result = RecordingOrphanSweeper().sweep(
+            directory = dir,
+            indexedSegmentIds = { emptyList() }
+        )
+
+        assertEquals(1, result.deleted)
+        assertTrue(!stray.exists())
+    }
+
+    @Test
     fun keepsAFileYoungEnoughToStillBeWritten() {
         // The active segment has no row yet; deleting it would destroy an in-flight recording.
         val dir = folder.root
