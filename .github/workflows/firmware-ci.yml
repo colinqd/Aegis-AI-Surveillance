@@ -26,7 +26,9 @@ jobs:
       - name: Install PlatformIO
         run: python -m pip install --upgrade platformio
       - name: Build the default (unconfigured) firmware
-        run: pio run -d firmware/esp32-ptz
+        # List the targets explicitly: a bare `pio run` also compiles the host test
+        # environment, whose main.cpp needs Arduino.h and can never link off-target.
+        run: pio run -e esp32dev -e esp32s3 -d firmware/esp32-ptz
       - name: Run the safety logic on the host
         run: pio test -e native -d firmware/esp32-ptz
       - name: Assert no credential is baked into the source tree
