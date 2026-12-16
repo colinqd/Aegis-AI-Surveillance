@@ -21,6 +21,7 @@ from aegis_edge.models import (
     SiteUser, StorageQuotaReservation,
 )
 from aegis_edge.retention import _safe_path
+from aegis_edge.retention_policy import recompute_linked_retention
 from aegis_edge.routers.storage import ensure_recordings_storage_ready, quota_state, site_storage_usage
 from aegis_edge.security import _as_utc, issue_token, require_site_roles, token_digest
 
@@ -61,6 +62,10 @@ class EventRetentionPolicyUpdate(BaseModel):
     event_type: str = Field(min_length=1, max_length=64)
     severity: str = Field(pattern="^(info|low|medium|high|critical)$")
     retention_days: int = Field(ge=1, le=3650)
+    # Default preserves the historical "future links only" behavior. Explicit opt-in is required
+    # because recomputation can extend deadlines for evidence already nearing deletion.
+    recompute_existing: bool = False
+    recompute_limit: int = Field(default=10000, ge=1, le=100000)
 
 
 class SiteUserCreate(BaseModel):
@@ -237,10 +242,30 @@ def upsert_retention_policy(
         site_id=site_id, event_type=payload.event_type, severity=payload.severity,
         retention_days=payload.retention_days, actor=user.id,
     ))
+    recomputation = None
+    if payload.recompute_existing:
+        # Persist the policy before resolving deadlines for matching historical events.
+        db.commit()
+        recomputation = recompute_linked_retention(
+            db,
+            site_id=site_id,
+            event_type=payload.event_type,
+            severity=payload.severity,
+            limit=payload.recompute_limit,
+        )
     _audit(db, user, "RETENTION_POLICY_" + action, "retention_policy",
-           details=payload.model_dump())
+           details={
+               **payload.model_dump(),
+               "recompute_result": recomputation,
+           })
     db.commit()
-    return {"site_id": site_id, "action": action, **payload.model_dump()}
+    return {
+        "site_id": site_id,
+        "action": action,
+        **payload.model_dump(),
+        "recompute_result": recomputation,
+        "retention_scope": "all_linked_events_recomputed" if recomputation else "future_links_only",
+    }
 
 
 @router.get("/recordings")

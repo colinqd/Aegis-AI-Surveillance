@@ -59,6 +59,21 @@ def resolve_executor(db: Session, site_id: str, controller_device_id: str) -> st
     return binding.executor_device_id
 
 
+def _lock_executor_device(db: Session, device_id: str) -> None:
+    """Serializes command producers/consumers per executor on PostgreSQL.
+
+    Locking pending rows alone cannot lock an empty result set: two producers could both observe
+    no stale command and insert. The authenticated Device row is a stable mutex for this queue.
+    SQLite tests retain their sequential behavior because FOR UPDATE is ignored there.
+    """
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Execute the query even if authenticate_device already put the Device in the identity
+        # map; Session.get() could otherwise return that object without taking the row lock.
+        db.execute(
+            select(Device.id).where(Device.id == device_id).with_for_update()
+        ).scalar_one_or_none()
+
+
 def create_command(
     db: Session,
     site_id: str,
@@ -72,6 +87,7 @@ def create_command(
     and the site administration endpoint (the console), so the two callers cannot diverge on
     expiry or supersession behaviour.
     """
+    _lock_executor_device(db, device_id)
     existing = db.get(PtzCommand, payload.command_id)
     if existing is not None:
         if existing.device_id != device_id or existing.site_id != site_id:
@@ -81,12 +97,15 @@ def create_command(
     now = datetime.now(timezone.utc)
     # Only the newest command may execute. An older pending command is superseded rather
     # than queued, so the mount never follows a target the controller abandoned.
-    stale = db.scalars(
-        select(PtzCommand).where(
-            PtzCommand.device_id == device_id,
-            PtzCommand.status == "pending",
-        )
-    ).all()
+    stale_query = select(PtzCommand).where(
+        PtzCommand.device_id == device_id,
+        PtzCommand.status == "pending",
+    )
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Serialize supersession with concurrent producers for the same executor. Without this
+        # lock two transactions can each leave the other's pending command deliverable.
+        stale_query = stale_query.with_for_update()
+    stale = db.scalars(stale_query).all()
     for command in stale:
         command.status = "expired"
 
@@ -143,6 +162,7 @@ def next_command(
     db: Session = Depends(get_db),
 ):
     _require_device_scope(site_id, device_id, device)
+    _lock_executor_device(db, device_id)
     now = datetime.now(timezone.utc)
     command = db.scalars(
         select(PtzCommand)
@@ -172,6 +192,8 @@ def next_command(
         valid_for_ms=command.valid_for_ms,
         issued_at=command.issued_at,
         expires_at=command.expires_at,
+        server_now_ms=int(now.timestamp() * 1000),
+        expires_at_ms=int(_as_utc(command.expires_at).timestamp() * 1000),
     )
 
 

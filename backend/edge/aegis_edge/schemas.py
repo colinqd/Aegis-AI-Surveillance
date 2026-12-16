@@ -90,6 +90,9 @@ class PtzCommandDelivery(BaseModel):
     valid_for_ms: int
     issued_at: datetime
     expires_at: datetime
+    # Epoch milliseconds let a clock-less ESP32 compute the remaining lifetime without NTP/RTC.
+    server_now_ms: int
+    expires_at_ms: int
 
 
 class PtzStateRequest(BaseModel):

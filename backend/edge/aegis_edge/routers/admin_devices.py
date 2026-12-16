@@ -10,8 +10,8 @@ stay, because destroying evidence to withdraw a credential would be the wrong tr
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session, aliased
 
 from aegis_edge.config import get_settings
 from aegis_edge.db import get_db
@@ -135,18 +135,32 @@ def list_site_devices(
 
 
 def _latest_heartbeats(db: Session, device_ids: list[str]) -> dict[str, DeviceHeartbeat]:
-    """One query for every device's newest heartbeat, rather than one query per device."""
+    """Returns exactly one newest row per device without loading its full heartbeat history."""
     if not device_ids:
         return {}
-    rows = db.scalars(
-        select(DeviceHeartbeat)
-        .where(DeviceHeartbeat.device_id.in_(device_ids))
-        .order_by(DeviceHeartbeat.device_id, DeviceHeartbeat.id.desc())
-    ).all()
-    newest: dict[str, DeviceHeartbeat] = {}
-    for row in rows:
-        newest.setdefault(row.device_id, row)
-    return newest
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        statement = (
+            select(DeviceHeartbeat)
+            .where(DeviceHeartbeat.device_id.in_(device_ids))
+            .distinct(DeviceHeartbeat.device_id)
+            .order_by(DeviceHeartbeat.device_id, DeviceHeartbeat.id.desc())
+        )
+    else:
+        ranked = (
+            select(
+                DeviceHeartbeat,
+                func.row_number().over(
+                    partition_by=DeviceHeartbeat.device_id,
+                    order_by=DeviceHeartbeat.id.desc(),
+                ).label("heartbeat_rank"),
+            )
+            .where(DeviceHeartbeat.device_id.in_(device_ids))
+            .subquery()
+        )
+        latest = aliased(DeviceHeartbeat, ranked)
+        statement = select(latest).where(ranked.c.heartbeat_rank == 1)
+    rows = db.scalars(statement).unique().all()
+    return {row.device_id: row for row in rows}
 
 
 @router.post("/devices/{device_id}/revoke")

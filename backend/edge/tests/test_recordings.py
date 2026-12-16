@@ -14,7 +14,10 @@ from sqlalchemy.pool import StaticPool
 
 from aegis_edge.main import app
 from aegis_edge.db import Base, get_db
-from aegis_edge.models import Event, RecordingSegment, EventRecordingSegment
+from aegis_edge.models import (
+    Event, RecordingSegment, EventRecordingSegment,
+    SiteStoragePolicy, StorageQuotaReservation,
+)
 from aegis_edge.routers import recordings, storage
 from aegis_edge.security import authenticate_device
 
@@ -101,6 +104,102 @@ def test_recording_upload_is_digest_checked_and_idempotent(tmp_path, monkeypatch
                 assert indexed.protected is False
                 assert indexed.status == "READY"
                 assert indexed.retention_until is not None
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_committed_recording_replay_succeeds_without_double_reserving_quota(tmp_path, monkeypatch):
+    site_id, device_id, segment_id = str(uuid4()), str(uuid4()), str(uuid4())
+    monkeypatch.setattr(
+        recordings,
+        "get_settings",
+        lambda: SimpleNamespace(
+            recordings_dir=str(tmp_path), max_recording_bytes=1024 * 1024,
+            min_recordings_free_bytes=0,
+        ),
+    )
+    engine, factory = _install_test_database()
+    app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
+        id=device_id, site_id=site_id
+    )
+    payload = b"quota-replay-payload"
+    try:
+        with factory() as db:
+            db.add(SiteStoragePolicy(
+                site_id=site_id, quota_bytes=10_000_000,
+                warning_percent=80, critical_percent=90, enabled=True,
+            ))
+            db.commit()
+        with TestClient(app) as client:
+            url = f"/api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}"
+            headers = _headers(device_id, segment_id, payload)
+            first = client.put(url, content=payload, headers=headers)
+            assert first.status_code == 201, first.text
+            second = client.put(url, content=payload, headers=headers)
+            assert second.status_code == 201, second.text
+            assert second.json()["duplicate"] is True
+            assert second.json()["size_bytes"] == len(payload)
+
+        with factory() as db:
+            rows = db.query(StorageQuotaReservation).filter_by(segment_id=segment_id).all()
+            assert len(rows) == 1
+            assert rows[0].status == "COMMITTED"
+            assert rows[0].reserved_bytes == len(payload)
+            assert db.get(RecordingSegment, segment_id).size_bytes == len(payload)
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_committed_recording_with_missing_file_can_be_restored(tmp_path, monkeypatch):
+    site_id, device_id, segment_id = str(uuid4()), str(uuid4()), str(uuid4())
+    monkeypatch.setattr(
+        recordings,
+        "get_settings",
+        lambda: SimpleNamespace(
+            recordings_dir=str(tmp_path), max_recording_bytes=1024 * 1024,
+            min_recordings_free_bytes=0,
+        ),
+    )
+    engine, factory = _install_test_database()
+    app.dependency_overrides[authenticate_device] = lambda: SimpleNamespace(
+        id=device_id, site_id=site_id
+    )
+    payload = b"restore-a-missing-recording"
+    try:
+        with factory() as db:
+            db.add(SiteStoragePolicy(
+                site_id=site_id, quota_bytes=10_000_000,
+                warning_percent=80, critical_percent=90, enabled=True,
+            ))
+            db.commit()
+        with TestClient(app) as client:
+            url = f"/api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}"
+            headers = _headers(device_id, segment_id, payload)
+            first = client.put(url, content=payload, headers=headers)
+            assert first.status_code == 201, first.text
+            stored_file = next(tmp_path.rglob(f"{segment_id}.mp4"))
+            stored_file.unlink()
+
+            changed_clock_headers = {
+                **headers,
+                "X-Recording-Started-At": "1800000000000",
+                "X-Recording-Ended-At": "1800000045000",
+            }
+            restored = client.put(url, content=payload, headers=changed_clock_headers)
+            assert restored.status_code == 201, restored.text
+            assert restored.json()["duplicate"] is False
+            assert stored_file.is_file()
+            assert stored_file.read_bytes() == payload
+
+        with factory() as db:
+            reservation = db.get(StorageQuotaReservation, segment_id)
+            assert reservation.status == "COMMITTED"
+            assert reservation.reserved_bytes == len(payload)
+            indexed = db.get(RecordingSegment, segment_id)
+            assert recordings._as_epoch_ms(indexed.started_at) == 1790000000000
+            assert recordings._as_epoch_ms(indexed.ended_at) == 1790000045000
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
