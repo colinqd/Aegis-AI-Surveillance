@@ -73,6 +73,7 @@ class EdgeClient {
     http.addHeader("Authorization", String("Bearer ") + AEGIS_DEVICE_TOKEN);
     http.addHeader("X-Device-ID", AEGIS_DEVICE_ID);
 
+    const uint32_t requestStartedAtMs = millis();
     const int status = http.GET();
     if (status != 200) {
       // 204 means "no command": the normal idle path, not an error.
@@ -104,8 +105,24 @@ class EdgeClient {
       return;
     }
 
+    // Edge checks expiry before delivery; this second check covers time spent reading the body,
+    // deserializing and waiting for the control loop. Server epoch time is converted to a local
+    // monotonic deadline, so no wall clock/NTP is required on the ESP32.
+    const int64_t serverNowMs = doc["server_now_ms"] | 0LL;
+    const int64_t expiresAtMs = doc["expires_at_ms"] | 0LL;
+    const uint32_t elapsedMs = static_cast<uint32_t>(millis() - requestStartedAtMs);
+    const int64_t remainingMs = expiresAtMs - serverNowMs - static_cast<int64_t>(elapsedMs);
+    if (serverNowMs <= 0 || expiresAtMs <= serverNowMs || remainingMs <= 0) {
+      reportState(commandId, "stale", stateFor);
+      return;
+    }
+    JsonDocument boundedDoc;
+    boundedDoc.set(doc);
+    boundedDoc["valid_for_ms"] = static_cast<uint32_t>(
+        remainingMs < static_cast<int64_t>(validForMs) ? remainingMs : validForMs);
+
     String error;
-    if (!apply(doc.as<JsonVariantConst>(), error)) {
+    if (!apply(boundedDoc.as<JsonVariantConst>(), error)) {
       Serial.printf("{\"net\":\"command_rejected\",\"error\":\"%s\"}\n", error.c_str());
       reportState(commandId, "rejected", stateFor);
       return;

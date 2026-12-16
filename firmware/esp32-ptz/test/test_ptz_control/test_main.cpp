@@ -130,6 +130,18 @@ void test_slew_limit_caps_movement_per_control_period() {
   TEST_ASSERT_FLOAT_WITHIN(0.001f, startTilt + 0.4f, controller.tiltDeg());
 }
 
+void test_large_control_gap_does_not_become_one_large_jump() {
+  ptz::Controller controller = makeController();
+  const char* error = kNoError;
+  TEST_ASSERT_TRUE(controller.applyCommand(ptz::Mode::MANUAL, 172.0f, 145.0f, 1000, 0, &error));
+
+  // Simulate a long stalled control period inside the deadman window. Only the bounded
+  // integration step may be applied; link-loss stopping is covered separately below.
+  controller.tick(1000, 3.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 91.0f, controller.panDeg());
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 91.0f, controller.tiltDeg());
+}
+
 void test_slew_reaches_target_without_overshoot() {
   ptz::Controller controller = makeController();
   const char* error = kNoError;
@@ -247,6 +259,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_track_expiry_loses_target_then_returns_home);
   RUN_TEST(test_deadman_stops_a_manual_command_that_stops_arriving);
   RUN_TEST(test_slew_limit_caps_movement_per_control_period);
+  RUN_TEST(test_large_control_gap_does_not_become_one_large_jump);
   RUN_TEST(test_slew_reaches_target_without_overshoot);
   RUN_TEST(test_home_completes_and_reports_home_state);
   RUN_TEST(test_mount_keeps_position_while_the_controller_is_still_talking);

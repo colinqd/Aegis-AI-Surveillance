@@ -117,6 +117,10 @@ class Controller {
    * period; the mount always moves toward the target by at most `maxSlewDegPerSec * dt`.
    */
   void tick(uint32_t nowMs, float dtSeconds) {
+    // A blocked HTTP call may resume several control periods later. Integrate at most one
+    // bounded control period instead of turning the whole stall into one large servo jump.
+    if (!std::isfinite(dtSeconds) || dtSeconds < 0.0f) dtSeconds = 0.0f;
+    if (dtSeconds > kMaxIntegratedDtSeconds) dtSeconds = kMaxIntegratedDtSeconds;
     if (mode_ == Mode::TRACK && static_cast<int32_t>(nowMs - commandExpiresMs_) >= 0) {
       stopWithTargetLost(nowMs);
     }
@@ -174,6 +178,7 @@ class Controller {
   uint32_t lastCommandMs_ = 0;
   uint32_t commandExpiresMs_ = 0;
   uint32_t targetLostAtMs_ = 0;
+  static constexpr float kMaxIntegratedDtSeconds = 0.05f;
 };
 
 }  // namespace ptz
