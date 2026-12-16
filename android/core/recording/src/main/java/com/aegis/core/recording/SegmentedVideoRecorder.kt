@@ -7,7 +7,11 @@ import android.media.MediaFormat
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -47,12 +51,28 @@ class SegmentedVideoRecorder(
     private val lifecycleOwner: LifecycleOwner,
     private val policy: RecordingPolicy = RecordingPolicy(),
     private val onSegmentFinalized: (FinalizedSegment) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String, Boolean) -> Unit,
+    private val onCameraReady: () -> Unit = {},
+    private val onRecordingStarting: () -> Unit = {},
+    private val onRecordingStarted: () -> Unit = {},
+    /** Receives a normalised motion score when the analysis stream sees visible change. */
+    private val onMotionReading: ((MotionReading) -> Unit)? = null,
+    /** Runs on analysed frames, throttled; null disables AI inference entirely. */
+    private val objectDetector: AegisObjectDetector? = null,
+    /** Receives the detections of a sampled frame. */
+    private val onObjectDetected: ((List<ObjectDetection>) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = ContextCompat.getMainExecutor(appContext)
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    // Analysis runs on its own thread so frame differencing can never delay segment hashing.
+    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val motionAnalyzer = MotionAnalyzer()
+    private var lastDetectionAtMs = 0L
+    private var lastDetectionSeenAtMs = 0L
+    private val cadence = DetectionCadence()
+    private val detectionTracker = DetectionTracker()
     private val stopping = AtomicBoolean(false)
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -63,7 +83,6 @@ class SegmentedVideoRecorder(
     private var waitingForStorage = false
     private val storageGuard = RecordingStorageGuard()
     private var segmentStartedAtMs = 0L
-    private var segmentSequence = 0L
     private var started = false
 
     fun start() {
@@ -86,13 +105,28 @@ class SegmentedVideoRecorder(
                     .setTargetVideoEncodingBitRate(policy.targetBitrate)
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
+                // The analysis stream is only bound when a consumer wants motion signals.
+                // KEEP_ONLY_LATEST keeps detection at the newest frame instead of queueing.
+                val analysis = if (onMotionReading != null || objectDetector != null) {
+                    ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { it.setAnalyzer(analysisExecutor) { image -> analyzeFrame(image) } }
+                } else {
+                    null
+                }
                 provider.unbindAll()
-                bindCamera(provider, capture)
+                bindCamera(provider, capture, analysis)
                 videoCapture = capture
+                onCameraReady()
                 startNextSegment()
                 scheduleStorageChecks()
             } catch (error: Exception) {
-                reportError("camera_bind_failed: ${error.message ?: error.javaClass.simpleName}")
+                reportError(
+                    "camera_bind_failed: ${error.message ?: error.javaClass.simpleName}",
+                    cameraFailure = true,
+                    retry = true
+                )
             }
         }, mainExecutor)
     }
@@ -100,13 +134,92 @@ class SegmentedVideoRecorder(
     @SuppressLint("MissingPermission")
     private fun bindCamera(
         provider: ProcessCameraProvider,
-        capture: VideoCapture<Recorder>
+        capture: VideoCapture<Recorder>,
+        analysis: ImageAnalysis?
     ) {
-        provider.bindToLifecycle(
-            lifecycleOwner,
-            CameraSelector.DEFAULT_BACK_CAMERA,
-            capture
-        )
+        if (analysis == null) {
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                capture
+            )
+        } else {
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                capture,
+                analysis
+            )
+        }
+    }
+
+    /**
+     * Downsamples the luma plane and reports a motion score.
+     *
+     * Any failure here is swallowed on purpose: motion detection is a best-effort signal and
+     * must never interrupt recording.
+     */
+    /**
+     * Runs object detection on a sampled frame.
+     *
+     * Inference is far more expensive than frame differencing, so it is throttled and shares
+     * the analysis executor: a slow pass drops frames rather than delaying recording. Failures
+     * are swallowed for the same reason the motion path swallows them — analysis must never
+     * interrupt recording.
+     */
+    private fun runDetection(image: ImageProxy) {
+        val detector = objectDetector ?: return
+        val callback = onObjectDetected ?: return
+        val now = SystemClock.elapsedRealtime()
+        // Adaptive cadence: fast while something is being followed, slow in an empty scene. A fixed
+        // 500 ms was both too slow to catch a subject crossing the frame and too expensive to run
+        // against nothing.
+        val tracking = objectDetector != null && detectionTracker.current() != null
+        if (lastDetectionAtMs != 0L &&
+            !cadence.isDue(now, lastDetectionAtMs, lastDetectionSeenAtMs, tracking)
+        ) {
+            return
+        }
+        lastDetectionAtMs = now
+        try {
+            val startedAt = SystemClock.elapsedRealtime()
+            val detections = detector.detect(image.toBitmap())
+            val elapsed = SystemClock.elapsedRealtime() - startedAt
+            if (detections.isNotEmpty()) lastDetectionSeenAtMs = SystemClock.elapsedRealtime()
+            // Inference is the most expensive thing the phone does, and there was no record of how
+            // long it takes on the real camera path - only on the debug hook. Logged so a benchmark
+            // can measure the distribution instead of a single sample.
+            Log.d(
+                TAG_DETECTION,
+                "detection_timing elapsed_ms=" + elapsed + " count=" + detections.size
+            )
+            mainHandler.post { callback(detections) }
+        } catch (error: Exception) {
+            // Analysis must never interrupt recording, so this is caught rather than propagated.
+            // It is still logged: a detector that fails every frame would otherwise look exactly
+            // like a scene with nothing in it.
+            Log.w(TAG_DETECTION, "detection_failed " + error.javaClass.simpleName, error)
+        }
+    }
+
+    private fun analyzeFrame(image: ImageProxy) {
+        try {
+            val plane = image.planes.firstOrNull() ?: return
+            val buffer = plane.buffer
+            val bytes = ByteArray(buffer.remaining())
+            buffer.get(bytes)
+            val reading = motionAnalyzer.analyzeRegion(
+                bytes, image.width, image.height, plane.rowStride, plane.pixelStride
+            )
+            if (reading != null && reading.score >= MotionAnalyzer.MOTION_THRESHOLD) {
+                mainHandler.post { onMotionReading?.invoke(reading) }
+            }
+            runDetection(image)
+        } catch (error: Exception) {
+            // Deliberately ignored; see the method contract.
+        } finally {
+            image.close()
+        }
     }
 
     fun stop() {
@@ -121,6 +234,8 @@ class SegmentedVideoRecorder(
         videoCapture?.let { cameraProvider?.unbind(it) }
         videoCapture = null
         cameraProvider = null
+        motionAnalyzer.reset()
+        analysisExecutor.shutdown()
         if (recording == null) ioExecutor.shutdown()
     }
 
@@ -132,14 +247,17 @@ class SegmentedVideoRecorder(
             "Aegis"
         )
         if (!directory.exists() && !directory.mkdirs()) {
-            reportError("recording_directory_unavailable")
+            reportError("recording_directory_unavailable", cameraFailure = false, retry = true)
             return
         }
 
         val availableBytes = storageGuard.availableBytes(directory)
         if (!storageGuard.canResume(availableBytes)) {
             waitingForStorage = true
-            reportError("recording_paused_low_storage available_bytes=$availableBytes")
+            reportError(
+                "recording_paused_low_storage available_bytes=$availableBytes",
+                cameraFailure = false
+            )
             rolloverTask?.let(mainHandler::removeCallbacks)
             rolloverTask = Runnable { startNextSegment() }.also {
                 mainHandler.postDelayed(it, STORAGE_RETRY_DELAY_MS)
@@ -147,7 +265,7 @@ class SegmentedVideoRecorder(
             return
         }
         waitingForStorage = false
-        segmentSequence += 1
+        onRecordingStarting()
         val segmentId = UUID.randomUUID().toString()
         val file = File(directory, "$segmentId.mp4")
         val output = FileOutputOptions.Builder(file).build()
@@ -157,12 +275,19 @@ class SegmentedVideoRecorder(
             activeRecording = capture.output
                 .prepareRecording(appContext, output)
                 .start(mainExecutor) { event ->
+                    if (event is VideoRecordEvent.Start) {
+                        onRecordingStarted()
+                        return@start
+                    }
                     if (event !is VideoRecordEvent.Finalize) return@start
                     activeRecording = null
                     rolloverTask = null
                     if (event.hasError()) {
                         file.delete()
-                        reportError("recording_finalize_error_${event.error}")
+                        reportError(
+                            "recording_finalize_error_${event.error}",
+                            cameraFailure = false
+                        )
                         if (stopping.get()) ioExecutor.shutdown()
                         else mainHandler.postDelayed({ startNextSegment() }, RETRY_DELAY_MS)
                     } else {
@@ -179,7 +304,12 @@ class SegmentedVideoRecorder(
             mainHandler.postDelayed(task, policy.segmentSeconds * 1000L)
         } catch (error: Exception) {
             file.delete()
-            reportError("recording_start_failed: ${error.message ?: error.javaClass.simpleName}")
+            activeRecording = null
+            reportError(
+                "recording_start_failed: ${error.message ?: error.javaClass.simpleName}",
+                cameraFailure = false,
+                retry = true
+            )
         }
     }
 
@@ -195,7 +325,10 @@ class SegmentedVideoRecorder(
                 val available = storageGuard.availableBytes(directory)
                 if (activeRecording != null && storageGuard.shouldStop(available)) {
                     waitingForStorage = true
-                    reportError("recording_stopped_low_storage available_bytes=$available")
+                    reportError(
+                        "recording_stopped_low_storage available_bytes=$available",
+                        cameraFailure = false
+                    )
                     activeRecording?.stop()
                 } else if (activeRecording == null && waitingForStorage && storageGuard.canResume(available)) {
                     rolloverTask?.let(mainHandler::removeCallbacks)
@@ -247,7 +380,10 @@ class SegmentedVideoRecorder(
                 mainHandler.post { onSegmentFinalized(segment) }
             } catch (error: Exception) {
                 mainHandler.post {
-                    reportError("segment_hash_failed: ${error.message ?: error.javaClass.simpleName}")
+                    reportError(
+                        "segment_hash_failed: ${error.message ?: error.javaClass.simpleName}",
+                        cameraFailure = false
+                    )
                 }
             }
         }
@@ -267,16 +403,35 @@ class SegmentedVideoRecorder(
         }
     }
 
-    private fun reportError(message: String) {
+    private fun reportError(
+        message: String,
+        cameraFailure: Boolean,
+        retry: Boolean = false
+    ) {
         mainHandler.post {
-            if (!stopping.get()) onError(message)
+            if (stopping.get()) return@post
+            onError(message, cameraFailure)
+            if (retry && started) {
+                mainHandler.postDelayed({
+                    if (stopping.get()) return@postDelayed
+                    if (videoCapture == null) {
+                        // Recreate the whole CameraX use case after a provider/bind failure.
+                        started = false
+                        start()
+                    } else if (activeRecording == null) {
+                        startNextSegment()
+                    }
+                }, RETRY_DELAY_MS)
+            }
         }
     }
 
     private companion object {
+        const val TAG_DETECTION = "AegisDetection"
         const val BUFFER_SIZE = 64 * 1024
         const val RETRY_DELAY_MS = 5_000L
         const val STORAGE_CHECK_INTERVAL_MS = 10_000L
         const val STORAGE_RETRY_DELAY_MS = 30_000L
+
     }
 }

@@ -21,9 +21,15 @@ face-data/
 
 # Android / Gradle
 .gradle/
+.kotlin/
 **/build/
 local.properties
 .idea/
+
+# Node / web-admin
+node_modules/
+**/dist/
+*.tsbuildinfo
 
 # Python
 __pycache__/
@@ -31,6 +37,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+*.egg-info/
 
 # PlatformIO
 .pio/
@@ -44,3 +51,7 @@ Thumbs.db
 *.backup
 *.pgdump
 aegis-backup-evidence/
+
+# Local firmware credentials (WiFi password, device token, TLS CA)
+platformio_override.ini
+firmware/**/platformio_override.ini

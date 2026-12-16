@@ -11,8 +11,8 @@ import androidx.room.RoomDatabase
         RecordingEventSegment::class,
         RecordingUploadJob::class
     ],
-    version = 3,
-    exportSchema = false
+    version = 5,
+    exportSchema = true
 )
 abstract class AegisDatabase : RoomDatabase() {
     abstract fun localEventDao(): LocalEventDao

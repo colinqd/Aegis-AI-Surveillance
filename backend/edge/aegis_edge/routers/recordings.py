@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -44,8 +45,9 @@ async def upload_recording(
     device: Device = Depends(authenticate_device),
     db: Session = Depends(get_db),
 ):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,35}", site_id):
+        raise HTTPException(status_code=400, detail="invalid_site_id")
     try:
-        uuid.UUID(site_id)
         uuid.UUID(device_id)
         uuid.UUID(segment_id)
     except ValueError:
@@ -76,14 +78,24 @@ async def upload_recording(
     settings = get_settings()
     ensure_recordings_storage_ready(settings)
     started = datetime.fromtimestamp(started_at_ms / 1000, tz=timezone.utc)
-    directory = (
-        Path(settings.recordings_dir) / site_id / device_id
-        / started.strftime("%Y") / started.strftime("%m") / started.strftime("%d")
-    )
+    storage_root = Path(settings.recordings_dir)
+    if indexed is not None:
+        # Retries may carry a corrected or reset device clock. The committed index, not the new
+        # request's date headers, identifies where the original bytes belong.
+        target = _safe_recording_path(storage_root, indexed.relative_path)
+        if target.name != f"{segment_id}.mp4":
+            raise HTTPException(status_code=409, detail="recording_index_path_conflict")
+        directory = target.parent
+    else:
+        directory = (
+            storage_root / site_id / device_id
+            / started.strftime("%Y") / started.strftime("%m") / started.strftime("%d")
+        )
+        target = directory / f"{segment_id}.mp4"
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{segment_id}.mp4"
     metadata_target = directory / f"{segment_id}.json"
     lock_path = directory / f".{segment_id}.lock"
+    replay = indexed is not None
 
     try:
         lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -104,30 +116,54 @@ async def upload_recording(
         if target.is_file():
             existing_digest = await _sha256_file(target)
             if hmac.compare_digest(existing_digest, content_sha256.lower()):
-                quota_reserved = reserve_quota(db, site_id, device_id, segment_id, target.stat().st_size)
-                _upsert_recording_index(
-                    db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
-                    str(target.relative_to(Path(settings.recordings_dir))), target.stat().st_size,
-                    existing_digest, codec, reservation_id=segment_id if quota_reserved else None,
-                )
-                return {"stored": True, "duplicate": True, "segment_id": segment_id}
+                if indexed is None:
+                    # An orphan file with no index row is not a committed replay. Admit it through
+                    # the normal reservation/index path rather than silently inventing an index.
+                    quota_reserved = reserve_quota(db, site_id, device_id, segment_id, target.stat().st_size)
+                    _upsert_recording_index(
+                        db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
+                        str(target.relative_to(storage_root)), target.stat().st_size,
+                        existing_digest, codec, reservation_id=segment_id if quota_reserved else None,
+                    )
+                else:
+                    # The index and quota reservation were committed by the first upload. A lost
+                    # response must be acknowledged without consuming quota a second time.
+                    db.rollback()
+                return {
+                    "stored": True,
+                    "duplicate": True,
+                    "segment_id": segment_id,
+                    "size_bytes": target.stat().st_size,
+                }
             raise HTTPException(status_code=409, detail="segment_id_already_exists_with_different_digest")
 
         minimum_free = getattr(settings, "min_recordings_free_bytes", 0)
         declared_length = request.headers.get("content-length")
+        body_limit = indexed.size_bytes if replay and indexed.size_bytes > 0 else settings.max_recording_bytes
         try:
-            expected_bytes = int(declared_length) if declared_length is not None else settings.max_recording_bytes
+            expected_bytes = (
+                indexed.size_bytes if replay and indexed.size_bytes > 0
+                else int(declared_length) if declared_length is not None
+                else settings.max_recording_bytes
+            )
         except ValueError:
             raise HTTPException(status_code=400, detail="invalid_content_length")
         if expected_bytes < 0:
             raise HTTPException(status_code=400, detail="invalid_content_length")
-        if expected_bytes > settings.max_recording_bytes:
+        if expected_bytes > body_limit:
             raise HTTPException(status_code=413, detail="recording_too_large")
         free_bytes = shutil.disk_usage(directory).free
         if free_bytes - expected_bytes < minimum_free:
             raise HTTPException(status_code=507, detail="nas_storage_below_minimum_free_space")
 
-        quota_reserved = reserve_quota(db, site_id, device_id, segment_id, max(1, expected_bytes))
+        reservation = db.get(StorageQuotaReservation, segment_id) if replay else None
+        reservation_already_committed = reservation is not None and reservation.status == "COMMITTED"
+        if reservation_already_committed:
+            # This byte count is already part of site_storage_usage(). Re-uploading a missing file
+            # restores those bytes; it must not reserve them a second time.
+            quota_reserved = False
+        else:
+            quota_reserved = reserve_quota(db, site_id, device_id, segment_id, max(1, expected_bytes))
 
         digest = hashlib.sha256()
         byte_count = 0
@@ -135,7 +171,7 @@ async def upload_recording(
         async with aiofiles.open(temporary, "wb") as output:
             async for chunk in request.stream():
                 byte_count += len(chunk)
-                if byte_count > settings.max_recording_bytes:
+                if byte_count > body_limit:
                     raise HTTPException(status_code=413, detail="recording_too_large")
                 digest.update(chunk)
                 await output.write(chunk)
@@ -148,16 +184,20 @@ async def upload_recording(
         actual_digest = digest.hexdigest()
         if not hmac.compare_digest(actual_digest, content_sha256.lower()):
             raise HTTPException(status_code=422, detail="recording_digest_mismatch")
+        if replay and byte_count != indexed.size_bytes:
+            raise HTTPException(status_code=409, detail="recording_replay_size_conflict")
 
         if quota_reserved:
             adjust_reservation(db, site_id, device_id, segment_id, byte_count)
 
+        indexed_started = _as_epoch_ms(indexed.started_at) if replay else started_at_ms
+        indexed_ended = _as_epoch_ms(indexed.ended_at) if replay else ended_at_ms
         metadata = {
             "segment_id": segment_id,
             "site_id": site_id,
             "device_id": device_id,
-            "started_at_epoch_ms": started_at_ms,
-            "ended_at_epoch_ms": ended_at_ms,
+            "started_at_epoch_ms": indexed_started,
+            "ended_at_epoch_ms": indexed_ended,
             "codec": codec,
             "content_type": "video/mp4",
             "size_bytes": byte_count,
@@ -169,8 +209,10 @@ async def upload_recording(
         os.replace(temporary, target)
         os.replace(metadata_tmp, metadata_target)
         _upsert_recording_index(
-            db, segment_id, site_id, device_id, started, datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
-            str(target.relative_to(Path(settings.recordings_dir))), byte_count, actual_digest, codec,
+            db, segment_id, site_id, device_id,
+            indexed.started_at if replay else started,
+            indexed.ended_at if replay else datetime.fromtimestamp(ended_at_ms / 1000, tz=timezone.utc),
+            str(target.relative_to(storage_root)), byte_count, actual_digest, codec,
             reservation_id=segment_id if quota_reserved else None,
         )
         return {"stored": True, "duplicate": False, "segment_id": segment_id, "size_bytes": byte_count}
@@ -191,6 +233,22 @@ async def _sha256_file(path: Path) -> str:
 
 
 LOCK_STALE_SECONDS = 15 * 60
+
+
+def _as_epoch_ms(value: datetime) -> int:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp() * 1000)
+
+
+def _safe_recording_path(root: Path, relative_path: str) -> Path:
+    """Resolves a stored relative path without letting it escape the recording root."""
+    resolved_root = root.resolve()
+    candidate = (resolved_root / relative_path).resolve(strict=False)
+    if candidate == resolved_root or resolved_root not in candidate.parents:
+        raise HTTPException(status_code=409, detail="recording_index_path_conflict")
+    return candidate
+
 
 def _upsert_recording_index(
     db: Session, segment_id: str, site_id: str, device_id: str,
@@ -289,6 +347,32 @@ def link_event_recordings(
         "retention_until": max((s.retention_until for s in segments if s.retention_until), default=None),
         "protection": "retention_policy",
     }
+
+
+@router.get("/{segment_id}")
+def get_recording(
+    site_id: str,
+    device_id: str,
+    segment_id: str,
+    device: Device = Depends(authenticate_device),
+    db: Session = Depends(get_db),
+):
+    """Return one indexed recording.
+
+    Clients use this to reconcile an upload whose HTTP exchange ended without a readable
+    response, for example when the server rejected an early request and closed the
+    connection while the body was still being written.
+    """
+    if device.id != device_id or device.site_id != site_id:
+        raise HTTPException(status_code=403, detail="recording_device_scope_mismatch")
+    try:
+        uuid.UUID(segment_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_recording_identifier")
+    segment = db.get(RecordingSegment, segment_id)
+    if segment is None or segment.device_id != device_id or segment.site_id != site_id:
+        raise HTTPException(status_code=404, detail="recording_segment_not_found")
+    return _recording_summary(segment)
 
 
 @router.get("")

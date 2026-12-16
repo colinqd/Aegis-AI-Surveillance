@@ -9,8 +9,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from aegis_edge.db import Base
-from aegis_edge.models import Event, SiteEventRetentionPolicyAudit
-from aegis_edge.retention_policy import configure_policy, resolve_event_retention_days, event_retention_deadline
+from aegis_edge.models import (
+    Event, EventRecordingSegment, RecordingSegment,
+    SiteEventRetentionPolicyAudit,
+)
+from aegis_edge.retention_policy import (
+    configure_policy, resolve_event_retention_days, event_retention_deadline,
+    recompute_linked_retention,
+)
 
 
 def _db():
@@ -59,6 +65,87 @@ def test_event_policy_falls_back_to_existing_global_retention(monkeypatch):
         with factory() as db:
             event = _event(str(uuid4()))
             assert resolve_event_retention_days(db, event) == 30
+    finally:
+        engine.dispose()
+
+
+def test_recompute_uses_global_and_all_linked_event_deadlines(monkeypatch):
+    import aegis_edge.retention_policy as policy
+    monkeypatch.setattr(policy, "get_settings", lambda: type("Settings", (), {"recording_retention_days": 30})())
+    engine, factory = _db()
+    site_id, device_id = str(uuid4()), str(uuid4())
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    try:
+        with factory() as db:
+            matching = _event(site_id, event_type="person_detected", severity="medium")
+            other = _event(site_id, event_type="vehicle_detected", severity="high")
+            matching.started_at = started
+            other.started_at = started
+            segment = RecordingSegment(
+                id=str(uuid4()), site_id=site_id, device_id=device_id,
+                started_at=started, ended_at=started + timedelta(seconds=45),
+                relative_path=f"{site_id}/{device_id}/{uuid4()}.mp4",
+                size_bytes=100, sha256="a" * 64, codec="video/avc",
+                status="READY", retention_until=started + timedelta(days=30),
+            )
+            db.add_all([matching, other, segment])
+            db.flush()
+            db.add_all([
+                EventRecordingSegment(event_id=matching.id, segment_id=segment.id),
+                EventRecordingSegment(event_id=other.id, segment_id=segment.id),
+            ])
+            db.commit()
+
+            configure_policy(db, site_id=site_id, event_type="person_detected",
+                             severity="medium", retention_days=90, actor="admin")
+            result = recompute_linked_retention(
+                db, site_id=site_id, event_type="person_detected", severity="medium"
+            )
+            assert result["segments_updated"] == 1
+            assert db.get(RecordingSegment, segment.id).retention_until == started + timedelta(days=90)
+
+            # Shortening the matching event must not erase the other linked event's protection.
+            configure_policy(db, site_id=site_id, event_type="vehicle_detected",
+                             severity="high", retention_days=180, actor="admin")
+            configure_policy(db, site_id=site_id, event_type="person_detected",
+                             severity="medium", retention_days=7, actor="admin")
+            result = recompute_linked_retention(
+                db, site_id=site_id, event_type="person_detected", severity="medium"
+            )
+            assert result["segments_updated"] == 1
+            assert db.get(RecordingSegment, segment.id).retention_until == started + timedelta(days=180)
+    finally:
+        engine.dispose()
+
+
+def test_wildcard_recompute_selects_real_events_of_that_severity(monkeypatch):
+    import aegis_edge.retention_policy as policy
+    monkeypatch.setattr(policy, "get_settings", lambda: type("Settings", (), {"recording_retention_days": 30})())
+    engine, factory = _db()
+    site_id, device_id = str(uuid4()), str(uuid4())
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    try:
+        with factory() as db:
+            event = _event(site_id, event_type="person_detected", severity="medium")
+            event.started_at = started
+            segment = RecordingSegment(
+                id=str(uuid4()), site_id=site_id, device_id=device_id,
+                started_at=started, ended_at=started + timedelta(seconds=45),
+                relative_path=f"{site_id}/{device_id}/wildcard.mp4",
+                size_bytes=100, sha256="b" * 64, codec="video/avc",
+                status="READY", retention_until=started + timedelta(days=30),
+            )
+            db.add_all([event, segment])
+            db.flush()
+            db.add(EventRecordingSegment(event_id=event.id, segment_id=segment.id))
+            db.commit()
+            configure_policy(db, site_id=site_id, event_type="*",
+                             severity="medium", retention_days=120, actor="admin")
+            result = recompute_linked_retention(
+                db, site_id=site_id, event_type="*", severity="medium"
+            )
+            assert result["segments_selected"] == 1
+            assert db.get(RecordingSegment, segment.id).retention_until == started + timedelta(days=120)
     finally:
         engine.dispose()
 

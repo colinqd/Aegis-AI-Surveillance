@@ -78,6 +78,35 @@ def test_site_admin_updates_quota_with_audit_records():
         _clear(engine)
 
 
+def test_retention_policy_recompute_is_explicit_and_audited():
+    site_id = str(uuid4())
+    admin = SimpleNamespace(id=str(uuid4()), site_id=site_id, role="site_admin")
+    client, factory, engine = _client_for(admin)
+    try:
+        body = {"event_type": "person_detected", "severity": "medium", "retention_days": 90}
+        response = client.put(
+            f"/api/v1/admin/sites/{site_id}/retention-policies", json=body
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["retention_scope"] == "future_links_only"
+        assert response.json()["recompute_result"] is None
+
+        response = client.put(
+            f"/api/v1/admin/sites/{site_id}/retention-policies",
+            json={**body, "recompute_existing": True},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["retention_scope"] == "all_linked_events_recomputed"
+        assert response.json()["recompute_result"]["segments_selected"] == 0
+        with factory() as db:
+            audit = db.query(SiteAdminAuditEvent).filter_by(
+                action="RETENTION_POLICY_UPDATED"
+            ).order_by(SiteAdminAuditEvent.id.desc()).first()
+            assert audit.details["recompute_result"] is not None
+    finally:
+        _clear(engine)
+
+
 def test_site_scope_is_enforced_even_for_site_admin():
     site_id, other_site = str(uuid4()), str(uuid4())
     admin = SimpleNamespace(id=str(uuid4()), site_id=site_id, role="site_admin")

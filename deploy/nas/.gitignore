@@ -5,3 +5,9 @@
 *.key
 *.p12
 *.pfx
+
+# Local MQTT CA/public certificates only; never commit private keys.
+certs/*
+!certs/.gitkeep
+!certs/*.crt
+!certs/*.pem

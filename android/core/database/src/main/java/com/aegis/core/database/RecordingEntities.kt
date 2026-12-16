@@ -50,7 +50,9 @@ data class RecordingEventWindow(
 data class RecordingEventSegment(
     val eventId: String,
     val segmentId: String,
-    val linkedAtEpochMs: Long = System.currentTimeMillis()
+    val linkedAtEpochMs: Long = System.currentTimeMillis(),
+    /** Null until Edge has acknowledged this exact event/segment relationship. */
+    val edgeLinkedAtEpochMs: Long? = null
 )
 
 @Entity(
@@ -77,5 +79,14 @@ data class RecordingUploadJob(
         const val STATE_RETRY = "RETRY"
         const val STATE_UPLOADED = "UPLOADED"
         const val STATE_FAILED = "FAILED"
+
+        /**
+         * Terminal state for a job whose local media file no longer exists.
+         *
+         * Unlike [STATE_FAILED], this state carries no evidence that has to be preserved, so it
+         * must not protect the segment from retention cleanup. Keeping the two states distinct
+         * prevents an orphaned segment from becoming permanently uncollectable.
+         */
+        const val STATE_MISSING_LOCAL_FILE = "MISSING_LOCAL_FILE"
     }
 }

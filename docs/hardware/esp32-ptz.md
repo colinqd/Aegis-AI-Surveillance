@@ -40,6 +40,66 @@ Standard MG996R servos accept position commands but do not provide measured shaf
 
 Commands must carry a short validity period. Reject expired, malformed, non-finite, or out-of-range targets. Apply slew limits and a deadman timeout. On target loss, wait through a grace period before smoothly returning to Home. A physical power disconnect must remain available during bench testing.
 
+## Control transports
+
+The firmware exposes two channels that share one validation and safety path
+(`applyCommand`), so the rules cannot drift between them:
+
+1. **Serial bench interface** (`115200` baud, newline-delimited JSON). No credentials and no
+   network; it exists to calibrate and to bring up servos.
+2. **HTTPS control channel** (`src/ptz_client.h`). The executor polls
+   `GET /api/v1/sites/{site_id}/devices/{device_id}/ptz/commands/next` and reports
+   `POST .../ptz/state` with the angles it actually commanded.
+
+The network transport **fails closed**: if the Edge URL, device identity or TLS CA is missing,
+the firmware prints `{"net":"disabled","reason":"tls_ca_required"}` and stays on the serial
+channel. It never falls back to an unverified connection, because an unauthenticated control
+channel is worse than no channel.
+
+Configuration is supplied entirely as build flags so no credential is ever committed:
+
+```ini
+build_flags =
+  -DAEGIS_WIFI_SSID='"ssid"'
+  -DAEGIS_WIFI_PASSWORD='"password"'
+  -DAEGIS_EDGE_BASE_URL='"https://nas.example.net"'
+  -DAEGIS_SITE_ID='"test-site-01"'
+  -DAEGIS_DEVICE_ID='"<device uuid>"'
+  -DAEGIS_DEVICE_TOKEN='"<device token>"'
+  -DAEGIS_TLS_CA_PEM='"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"'
+```
+
+Supply these on the command line or in a local, git-ignored `platformio_override.ini`; never in
+the committed `platformio.ini`.
+
+Transport timing: poll every 250 ms with HTTP keep-alive, 3 s request timeout. Edge delivers a
+command once and drops it after `valid_for_ms`, so a device that reconnects late cannot replay a
+stale target; the executor re-checks the deadline before acting.
+
+## Verification status
+
+The firmware compiles for `esp32dev` (PlatformIO, `esp32dev` board, Arduino framework):
+`firmware.bin` about 1.1 MB, RAM 15.9 %, flash 84.2 %. CI runs the same build.
+
+The safety rules (`include/ptz_control.h`) have **no Arduino dependency on purpose**, so the
+exact code that runs on the device is compiled and executed by a host test suite:
+
+```bash
+pio test -e native -d firmware/esp32-ptz
+```
+
+10 host tests cover command acceptance and refusal, TTL bounds, non-finite and out-of-range
+targets, STOP holding position, tracker expiry followed by the grace period and Home return,
+the manual deadman, slew-rate capping and Home completion. CI runs this too.
+
+It has **not** run on hardware. The servo loop, the HTTPS transport, slew behaviour, the
+deadman and the Home return are all unqualified on a real device; the host tests prove the
+state machine, not the mechanics or the electrical behaviour. In the meantime the control
+loop is exercised by `deploy/nas/ptz-simulator.py`, which speaks the same Edge contract and
+applies the same safety rules.
+
+
+
 ## Bench test sequence
 
 1. Test the ESP32 alone over USB with servos disconnected.

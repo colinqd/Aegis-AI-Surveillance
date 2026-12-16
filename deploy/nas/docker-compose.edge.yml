@@ -48,10 +48,19 @@ services:
       AEGIS_RECORDING_RETENTION_DAYS: ${AEGIS_RECORDING_RETENTION_DAYS:-30}
       AEGIS_RECORDING_DELETION_ENABLED: "false"
       AEGIS_RECORDING_TRASH_GRACE_DAYS: ${AEGIS_RECORDING_TRASH_GRACE_DAYS:-7}
+      AEGIS_MQTT_HOST: ${AEGIS_MQTT_HOST:-}
+      AEGIS_MQTT_PORT: ${AEGIS_MQTT_PORT:-}
+      AEGIS_MQTT_USERNAME: ${AEGIS_MQTT_USERNAME:-}
+      AEGIS_MQTT_PASSWORD: ${AEGIS_MQTT_PASSWORD:-}
+      AEGIS_MQTT_CA_FILE: ${AEGIS_MQTT_CA_FILE:-}
     volumes:
       - type: bind
         source: ${AEGIS_RECORDINGS_HOST_PATH:?Set AEGIS_RECORDINGS_HOST_PATH to the dedicated NAS recording volume}
         target: /var/lib/aegis
+      - type: bind
+        source: ${AEGIS_MQTT_CA_HOST_PATH:-./certs}
+        target: /etc/aegis/certs
+        read_only: true
     networks:
       - database_private
       - edge_proxy
@@ -76,6 +85,51 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+
+  # Publishes committed events to MQTT. Without this service events stay in
+  # outbox_events with status=pending and are never delivered, even though the row exists.
+  # Opt-in via the `mqtt` profile because it needs a broker: set AEGIS_MQTT_HOST to use it.
+  outbox-worker:
+    build:
+      context: ../../backend/edge
+      dockerfile: Dockerfile
+    image: ${AEGIS_EDGE_IMAGE:-aegis-edge-api:staging}
+    container_name: ${AEGIS_OUTBOX_CONTAINER:-outbox-worker}
+    restart: unless-stopped
+    command: ["python", "-m", "aegis_edge.outbox_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AEGIS_DATABASE_URL: postgresql+psycopg://${AEGIS_POSTGRES_USER:-aegis}:${AEGIS_POSTGRES_PASSWORD}@postgres:5432/${AEGIS_POSTGRES_DB:-aegis_edge}
+      AEGIS_TOKEN_PEPPER: ${AEGIS_TOKEN_PEPPER:?Set AEGIS_TOKEN_PEPPER in deploy/nas/.env}
+      AEGIS_MQTT_HOST: ${AEGIS_MQTT_HOST:-}
+      AEGIS_MQTT_PORT: ${AEGIS_MQTT_PORT:-}
+      AEGIS_MQTT_USERNAME: ${AEGIS_MQTT_USERNAME:-}
+      AEGIS_MQTT_PASSWORD: ${AEGIS_MQTT_PASSWORD:-}
+      AEGIS_MQTT_CA_FILE: ${AEGIS_MQTT_CA_FILE:-}
+    volumes:
+      - type: bind
+        source: ${AEGIS_MQTT_CA_HOST_PATH:-./certs}
+        target: /etc/aegis/certs
+        read_only: true
+    networks:
+      - database_private
+    profiles:
+      - mqtt
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   database_private:

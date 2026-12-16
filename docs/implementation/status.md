@@ -206,3 +206,547 @@ The console is a functional API-backed first release, not a production SSO porta
 - Dependency audit passed against committed lockfile; artifact `15336983617` contains the lockfile/report. Runner diagnostics passed on hosted Ubuntu 22.04. Android CI assembled Debug APK, generated SHA-256 manifest and uploaded artifact `15336824754` (`aegis-android-debug-apk`, about 11.3 MB, 7-day retention).
 - **Not yet a live site acceptance:** no real NAS host/DNS/ACME or internal CA, staging credentials/site IDs, PostgreSQL NAS volume, recording-media snapshot restore, live RBAC execution, or physical Android device was available to this CI run. The Android foreground service is not yet wired end-to-end to CameraX segmented recording and NAS sync; 24-hour monitoring/soak is therefore not claimed. Operator must follow `docs/deployment/init-025-staging-acceptance.md` and `android/docs/INIT-025-physical-device-soak.md` before production promotion.
 - PR #1 remains Open/Draft and unmerged.
+
+
+---
+
+## Current branch status addendum — 2026-12-02
+
+This dated addendum supersedes earlier checklist statements in this historical status log where they conflict with the current branch. See [Project Design Baseline V1.0](../baseline/README.md) for the complete target architecture and acceptance gates.
+
+### Current GitHub snapshot
+- Reviewed branch: feat/android-nas-device-enrollment.
+- Reviewed branch head at baseline creation: 9580b1915323d2e2a7a0ca56c2eab538dcaa75af.
+- PR #2 targets feat/init-011-014-edge-api and remains open/unmerged.
+- Android CI run 46784423864 passed and produced Debug APK artifact 15557254378.
+- Edge API CI run 46784423797 passed.
+- These CI runs validate their configured jobs only; they do not establish live NAS or physical Android acceptance.
+
+### Device enrollment and upload implementation state
+- The current branch contains the Android enrollment UI/client and Edge enrollment endpoint.
+- The current branch accepts the documented safe short Site ID format for staging.
+- The current branch contains the durable Android NAS upload queue/Worker and Edge streaming MP4 ingestion/index path.
+- A local Caddy Root CA is present only in Android Debug resource overlays; it must not be included in Release artifacts.
+- The latest Debug APK was assembled successfully, but installation and device registration with that exact artifact still require physical-device confirmation.
+- Until registration and NAS upload acceptance pass, do not report any pre-existing WAITING_CONFIG recordings as uploaded or synchronized.
+
+### Explicitly not production-accepted
+- Android 24/7 continuous operation and OEM-specific lifecycle behavior;
+- end-to-end historical recording upload and interruption recovery on the target phone/NAS;
+- AI model loading, people/animal/face/fall accuracy and privacy governance;
+- WebRTC live preview, TURN fallback and two-way audio;
+- ESP32 MQTT transport and physical dual-servo qualification;
+- complete Central management implementation;
+- live NAS deployment, operational monitoring and independent database/media restore drills.
+
+For current release sequencing, use [08 — Roadmap and Acceptance](../baseline/08-roadmap-and-acceptance.md).
+
+
+---
+
+## Phase A acceptance — 2026-12-02
+
+Physical-device and live-stack validation performed against a local staging site
+(`test-site-01`) on a Xiaomi M2012K10C (Android 13). These are field-verification results for
+Phase A only; they do not constitute production acceptance.
+
+### A1 — TLS trust chain (field verified)
+
+- The certificate chain terminates at the CA bundled in the debug resources
+  (`CN=Caddy Local Authority - 2026 ECC Root`, `492E82B7…`). The server presents leaf plus
+  intermediate only, which is the expected TLS behaviour.
+- Device enrollment succeeded on hardware, so the historical
+  `CertPathValidatorException: Trust anchor for certification path not found` is resolved. It
+  was caused by an APK older than the CA-fix commit, not by an incorrect CA bundle.
+- Edge created the device record with the granted `site_id`; the device token is stored under
+  Android Keystore protection.
+- No enrollment code, device token, or `Bearer` value appeared in `logcat`.
+- The release network security config trusts system CAs only and does not reference the debug CA.
+
+### A2 — Single-segment upload closure (field verified)
+
+- CameraX recorded 45-second H.264/MP4 segments; segment file, JSON sidecar and PostgreSQL index
+  row agreed on `segment_id`, byte size and SHA-256.
+- The Room queue reached `UPLOADED` on the first attempt for every segment (`attemptCount=0`).
+
+### A3 — Resilience (verified)
+
+- **Server unreachable:** uploads were classified as retryable (`nas_upload_retry_scheduled`,
+  `SocketTimeoutException`), local files were retained, and queued segments uploaded
+  automatically once the endpoint returned.
+- **Process restart:** force-stopping the app with a pending queue and relaunching it resumed and
+  completed the uploads.
+- **Idempotency:** an identical re-upload returned success without creating a second index row or
+  file; a mismatched digest was rejected with `409`.
+
+### Defects fixed in this change
+
+- **Orphaned segments were permanently uncollectable.** A job that failed because its local media
+  file was missing stayed `FAILED`, and `FAILED` protects its segment from retention, so the
+  orphaned row and job outlived their evidence forever. Such jobs are now `MISSING_LOCAL_FILE`
+  and their segment is `ERROR`. A present but truncated file stays `FAILED` so its evidence is
+  retained.
+- **A permanent server rejection looked like a transient network error.** When Edge rejects an
+  upload before consuming the body and closes the connection, the client observes a write
+  `IOException` rather than a status, and retried up to 12 times. The worker now reconciles
+  through the new `GET /api/v1/sites/{site_id}/devices/{device_id}/recordings/{segment_id}` and
+  retries only when Edge has no index row for the segment.
+
+### Still open for Phase A
+
+- Live NAS deployment, public DNS/ACME or internal CA issuance, and the restore drill on real
+  hardware.
+- Real Wi-Fi/data loss on the device itself. The outage above was simulated by stopping the
+  reverse proxy so that `adb` connectivity survived.
+
+
+---
+
+## Device telemetry and event pipeline — 2026-12-02
+
+The device side previously had URL helpers but never called them, so Edge and the console could
+only ever show an empty event timeline. This change closes that gap.
+
+### Implemented
+
+- **Heartbeat reporting** (`HeartbeatWorker`, 15-minute periodic plus one-shot on service
+  start). Reports battery, temperature, network transport, and the live camera/recording/AI/PTZ
+  state. A component reports `ok` only while it is actually running in this process, so an
+  unhealthy device reports honestly instead of showing a stale `ok`.
+- **Event synchronisation** (`EventSyncWorker`). Pushes locally detected events with
+  `Idempotency-Key = event_id`; transient failures stay pending, permanent rejections are
+  marked failed so they stop consuming the queue.
+- **Local event model** extended with `ended_at`, `confidence`, `model_id` and `model_version`
+  so the Edge contract is a direct mapping. Room schema version 4 with a non-destructive
+  `3 -> 4` migration.
+- **Motion event source** (`MotionAnalyzer`). Downsampled luminance frame differencing over the
+  CameraX analysis stream, normalised to a 0..1 score, with a one-event-per-minute cooldown and
+  a recording-protection window. Analysis runs on its own executor so it can never delay
+  segment hashing, and every analysis failure is swallowed so recording is unaffected.
+
+### Verified on hardware
+
+- `heartbeat_accepted network=wifi camera=ok recording=ok`; Edge recorded
+  `device_heartbeats` rows with real battery (92%) and `devices.last_seen_at` advanced.
+- An event round-tripped device -> Edge: `events` row carried `confidence=0.42`,
+  `model_id=camera-frame-difference`, `model_version=v1` and its metadata.
+- The outbox payload contained only allowlisted summary fields; the non-allowlisted
+  `source` key was stripped, confirming the privacy filter runs on real traffic.
+
+### Not yet verified
+
+- A **real motion trigger** has not been observed: the test device pointed at a static scene
+  stayed below the threshold. The analyser is unit-tested (6 tests) and the analysis stream
+  binds without error, but the live trigger belongs to the Phase B soak.
+- AI status is reported as `disabled`; no model is loaded yet.
+
+
+---
+
+## PTZ control channel and console acceptance — 2026-12-02
+
+### Implemented
+
+- **Edge rendezvous API** (`routers/ptz.py`, migration `0009_ptz_control_channel`). The
+  controller and the actuator are separate processes, so Edge stores the newest command and
+  the executor polls for it:
+  - `POST .../ptz/commands` issues a command. A retried `command_id` is idempotent (200,
+    `duplicate=true`); a new command supersedes any pending one so the mount never follows an
+    abandoned target.
+  - `GET .../ptz/commands/next` delivers a command exactly once, or 204.
+  - `POST .../ptz/state` and `GET .../ptz/state` carry the applied angles and outcome.
+  - Expiry is enforced before delivery, so a device that reconnects late cannot replay a stale
+    target (deadman at the rendezvous).
+- **Executor simulator** (`deploy/nas/ptz-simulator.py`) stands in for the ESP32: it polls the
+  same endpoints over verified TLS and applies the firmware safety rules (travel clamps,
+  slew limit, expiry rejection, HOME/STOP).
+- **Console live acceptance** (`web-admin/e2e/console-live.mjs`) drives a real browser against
+  the live Edge API through the Vite proxy.
+
+### Verified
+
+- 7 new backend tests (48 total): delivery, idempotency, supersession, mode-conditional angles,
+  mechanical limits, expiry, device scope.
+- Migration `0009_ptz_control_channel` applied; `check_migrations.py` reports the repository
+  head.
+- End-to-end over HTTPS with the bundled CA: `MANUAL 120/70` was applied and reported
+  `applied pan=120.0 tilt=70.0`; `HOME` was applied and reported `applied pan=90.0 tilt=90.0`.
+- Web console acceptance passed against live data: recording count, NAS usage, and an event
+  timeline containing `motion_detected` with its severity.
+
+### Not verified
+
+- A **physical ESP32** has not been used: no hardware is available here. The firmware now
+  implements the network transport and compiles (see below), but the servo loop, HTTPS
+  transport, slew behaviour, deadman and Home return are unqualified on a real device.
+- MQTT transport for PTZ is still unimplemented; the channel above is HTTPS.
+
+### Firmware network transport — 2026-12-02
+
+- Added `src/ptz_client.h`: HTTPS polling of the Edge command channel with keep-alive, plus
+  state reporting. It **fails closed** when the CA or device identity is absent instead of
+  falling back to an unverified connection.
+- Serial bench and network transports now share one `applyCommand` path, so range checks, TTL
+  bounds and mode semantics cannot drift between them.
+- Configuration is build-flag only; `config.h` keeps empty defaults so no credential is
+  committed, and `firmware-ci.yml` asserts those guards and the TLS fail-closed behaviour.
+- Build verified locally with PlatformIO against board `esp32dev`: `firmware.bin` 1,116,288
+  bytes, RAM 15.9 %, flash 84.2 %.
+
+
+---
+
+## Console PTZ panel — 2026-12-02
+
+The console authenticated as a site user, while the PTZ endpoints authenticated as a device,
+so an operator could not see or move the mount from the console.
+
+### Implemented
+
+- **Site-administration PTZ routes** (`routers/admin_ptz.py`):
+  - `GET /api/v1/admin/sites/{site_id}/ptz` (viewer) lists each device's executor mode,
+    angles, status and report time.
+  - `POST /api/v1/admin/sites/{site_id}/ptz/commands` (operator) issues MANUAL/HOME/STOP.
+  - Both share the device-side `create_command`, so expiry and supersession behave identically,
+    and every console-issued command is written to `site_admin_audit_events`.
+- **Console panel** (`云台控制`): executor state table plus manual pan/tilt, Home and Stop
+  controls, gated on the operator or site-admin role.
+
+### Verified
+
+- 5 new backend tests (53 total): viewer read-only, operator command reaching the device
+  channel, executor state visible to the console, console-side validation, cross-site rejection.
+- Real-browser acceptance against the live stack: issuing `MANUAL 120/70` from the console was
+  consumed by the executor and the table updated to `MANUAL 120.0 70.0 applied`; the audit log
+  recorded `ptz_command_issued` with the actor role, mode and targets.
+
+
+---
+
+## Android PTZ controller — 2026-12-02
+
+The Android app could compute a tracking target but had no way to send it, so only the console
+could move the mount.
+
+### Implemented
+
+- **`PtzCommandClient`** (`core:network`) issues MANUAL/HOME/STOP through the device-scoped
+  Edge channel using the device bearer token.
+- **Target validation** is a pure function: non-finite angles, out-of-range pan (8–172) or
+  tilt (35–145), and an out-of-range TTL are rejected before any request is made. These bounds
+  fail fast with an actionable message; they are not the safety mechanism — the executor still
+  clamps travel, applies slew limits and enforces its deadman.
+- **App UI**: Pan and Tilt inputs plus Apply / Home / Stop buttons in the registered section.
+
+### Verified
+
+- 6 new unit tests (17 Android total) cover the endpoint contract, accepted and rejected angle
+  ranges, non-finite input and the TTL window.
+- On hardware, the app issued `MANUAL` from its own screen and Edge logged
+  `POST /api/v1/sites/test-site-01/devices/{device_id}/ptz/commands 201 Created` with the
+  command stored as `pending`, `valid_for_ms=800`.
+
+### Not verified
+
+- The physical ESP32 executor is still unqualified; the same command path is exercised by
+  `deploy/nas/ptz-simulator.py`.
+
+
+---
+
+## Firmware safety logic on the host — 2026-12-02
+
+The safety rules were previously only proven by a Python reimplementation in the simulator,
+which could drift from the firmware.
+
+### Implemented
+
+- Extracted the state machine into `include/ptz_control.h` with **no Arduino dependency**, so
+  the exact code that runs on the device compiles and executes on the host.
+  `main.cpp` now delegates to it; both the serial bench and the HTTPS transport share one
+  `applyCommand`.
+- Added `[env:native]` and a Unity suite under `test/test_ptz_control/`.
+
+### Verified
+
+- `pio test -e native -d firmware/esp32-ptz` → **10 test cases, 10 succeeded**: command
+  acceptance, TTL bounds (0 and >1000 ms), out-of-range and non-finite targets, STOP holding
+  position, tracker expiry then grace period then Home return, the manual deadman, slew-rate
+  capping (0.4° per 20 ms at 20 °/s), no overshoot, and Home completion.
+- `pio run -e esp32dev` still succeeds: `firmware.bin` 1,103,799 bytes, RAM 15.9 %,
+  flash 84.2 %.
+- CI now runs both the target build and the host tests.
+
+### Not verified
+
+- Mechanics and electrical behaviour remain unqualified: no hardware is available. Host tests
+  prove the state machine, not the servo, the supply or the mechanical travel.
+
+
+---
+
+## PTZ executor binding — 2026-12-02
+
+Round 4 left a real defect: both ends built the URL from **their own** device id, so the phone
+could only ever address itself. The ESP32 would have received nothing unless it shared the
+phone's credential, which breaks per-device revocation.
+
+### Implemented
+
+- `ptz_executors` table (migration `0010_ptz_executor_binding`) binds a controller device to the
+  executor that carries out its targets; `ptz_commands.controller_device_id` records who issued
+  a command.
+- A controller posts to its own path; Edge resolves the binding and delivers to the executor.
+  With no binding the request fails with `409 ptz_executor_not_configured` instead of silently
+  addressing the controller — a silent success is the worse failure here.
+- The console resolves the same binding, so selecting the phone still moves its mount.
+- The console device table shows `→ 执行器 …` for bound controllers, and the panel refreshes
+  again ~1.5 s after issuing so the applied state appears.
+- Android maps Edge error codes to actionable Chinese messages (`friendlyDetail`, unit-tested).
+
+### Verified
+
+- 59 backend tests (5 new): unbound controller rejected, controller command delivered to the
+  bound executor and not to the controller, console command to a controller reaching its
+  executor, admin-only binding with audit, and rejection of devices outside the site.
+- 18 Android unit tests (1 new) for the error mapping.
+- On hardware: the phone issued `MANUAL` and the command row carried
+  `device_id = <executor>`, `controller_device_id = <phone>`, status `consumed`; the executor
+  reported `MANUAL pan=120.0 tilt=70.0 applied`.
+- Real-browser acceptance passes all 7 assertions, including the executor round trip through
+  the binding.
+
+### Not verified
+
+- No physical ESP32; the executor role was played by `deploy/nas/ptz-simulator.py`.
+
+
+---
+
+## Android automatic tracking — 2026-12-02
+
+The app could send PTZ targets but nothing produced them, so `TRACK` was never used and the
+mount only moved when an operator dragged a slider.
+
+### Implemented
+
+- `MotionAnalyzer.analyzeRegion` now returns a `MotionReading`: the existing score plus the
+  motion-weighted centroid, normalised to 0..1 with (0.5, 0.5) at the frame centre. `analyze`
+  delegates to it, so existing callers and tests are unchanged.
+- `TrackingController` is pure arithmetic: a deadband so a jittery centroid does not make the
+  mount hunt, a per-update step cap so a bad centroid cannot command a jump, and hard clamping
+  to the calibrated travel range. Direction is configurable (`invertPan`/`invertTilt`) because
+  servo orientation differs per build.
+- `CameraMonitorService` steers toward the motion centroid, at most every 350 ms with a 700 ms
+  TTL. The current angle is dead-reckoned from the last command issued, because the phone
+  cannot read the executor's state; short repeated commands let it converge.
+- The tracking toggle is **off by default**; an automatically moving mount is a physical action.
+- A **debug-only** hook (`ACTION_DEBUG_INJECT_MOTION`) injects a synthetic motion reading so the
+  wiring can be exercised on a bench with a static scene. It is guarded by `BuildConfig.DEBUG`
+  and the service is exported only by `src/debug/AndroidManifest.xml`; the release merged
+  manifest keeps `android:exported="false"`.
+
+### Verified
+
+- 9 new unit tests (27 recording-module tests total) cover centring, deadband, direction,
+  per-update cap, travel clamping, the no-op at a limit, and sign inversion.
+- On hardware, three injected readings with the centroid at the right edge produced
+  `TRACK pan=98`, `106`, `114` — each step exactly the 8° cap — and the executor reported
+  `TRACK pan_deg=114 applied`. The first injection also recorded a `motion_detected` event.
+- The release merged manifest was inspected: the service stays unexported.
+
+### Limits
+
+- This follows "something moved here", not an identified object. Replacing the centroid with a
+  detector means feeding the same `TrackingController`, not rewriting it.
+- A static scene produces no motion, so the live camera path itself was not observed to trigger
+  tracking; the runtime evidence above came from the debug hook.
+
+
+---
+
+## PTZ over MQTT — 2026-12-02
+
+The PTZ channel was HTTPS-poll-only, so a consumer could only observe state by polling, and the
+topics defined in the baseline existed as helpers with nothing publishing to them.
+
+### Implemented
+
+- `mqtt_topics.py`: the single place that builds `aegis/v1/{site}/{device}/ptz/cmd|state`, so the
+  publisher, ACLs and subscribers cannot drift.
+- `ptz_transport.py`: publish-only mirror with three properties — disabled unless
+  `AEGIS_MQTT_HOST` is set, lazy connect so startup never blocks on a broker, and a
+  `publish_safely` wrapper so a broker outage can never fail a request whose command is already
+  committed.
+- Hooks after commit in `create_command` and `report_state`; duplicate commands are not mirrored
+  twice, and the command topic addresses the **executor**, not the controller that issued it.
+- Payload builders emit schema-shaped JSON: absent fields stay absent rather than becoming null.
+
+**HTTPS remains authoritative.** MQTT is an additive push mirror; the executor still fetches
+commands by polling, so losing the broker loses nothing but the mirror.
+
+### Verified
+
+- 6 new backend tests (65 total): topic layout and custom prefix, command and state mirrored with
+  correct addressing, HOME carrying no angles, no double mirror on a duplicate, a raising
+  transport not failing the request, and the no-op when unconfigured.
+- Against a **real broker** (`amqtt` on 127.0.0.1:18830), `deploy/nas/mqtt-ptz-acceptance.py`
+  issued `MANUAL 120/70` and received it on
+  `aegis/v1/test-site-01/86c68f4d…/ptz/cmd` with a payload carrying exactly the schema fields.
+- A state report arrived on the matching `/ptz/state` topic with `status="applied"`.
+
+### Not implemented
+
+- The ESP32 firmware has no MQTT client; it keeps polling HTTPS. The topics are ready, so moving
+  the executor to subscriptions needs no Edge change.
+- Broker deployment (TLS, ACLs) is unchanged from the baseline and out of scope here.
+
+
+---
+
+## On-device object detection — 2026-12-02
+
+`ai_status` was always `disabled` and events could only say "something moved". A person standing
+still produces almost no pixel change yet still matters, so frame differencing alone was the
+weakest part of the event pipeline.
+
+### Implemented
+
+- **Model**: EfficientDet-Lite0 (TFLite Task Library, COCO classes, 4.5 MB) shipped as an app
+  asset with its provenance and licence recorded in `android/app/src/main/assets/README.md`.
+  Bundled rather than downloaded so detection works offline and cannot change under a running
+  installation.
+- **`AegisObjectDetector`**: loads the asset, runs inference, maps boxes to normalised
+  coordinates. Returns null (and logs `ai_model_missing`) when the asset is absent, so a missing
+  model degrades the product instead of breaking it.
+- **`DetectionPolicy`**: pure selection rules — label allow-list (`person`), confidence floor,
+  and a minimum box area so a two-pixel false positive cannot steer the mount. Eventing and
+  tracking both go through this one definition.
+- **Pipeline**: detection runs inside the existing analysis stream, throttled to 500 ms and
+  sharing the analysis executor, so a slow pass drops frames instead of delaying recording.
+- **Events**: a detection produces `<label>_detected` with `object_class`, `bounding_box`,
+  confidence and `model_id=efficientdet-lite0`, on a 60 s cooldown (detection samples
+  continuously, so without it one person would become ~2 events per second).
+- **Tracking**: when following is enabled, an identified object's box centre feeds the same
+  `TrackingController`; an identified target is better than raw motion.
+- **Health**: `ai_status` now reports `ok` when the model loaded, and `ptz_status` reports `ok`
+  once a command has actually been accepted by Edge.
+
+### Verified
+
+- 7 new unit tests (34 in the recording module) for the selection policy: highest-confidence
+  person, ignored labels, confidence floor and its boundary, tiny-box rejection, preference for
+  a person over a more confident non-target, centre/area maths, and empty input.
+- **On the device**, the debug hook ran the real model on a portrait with a known person:
+  `debug_detection count=2 elapsed_ms=55 person:0.969,tie:0.500` — 55 ms per inference, and the
+  necktie in the image was detected too, which is a useful sign the boxes are real.
+- The resulting event reached Edge:
+  `person_detected | medium | confidence 0.96875 | model_id efficientdet-lite0`, with metadata
+  carrying `object_class: person` and the bounding box.
+- A heartbeat from the same device reported `ai_status = ok` (previously `disabled`).
+
+### Limits
+
+- The detection evidence came from a pushed test image, not from a person walking in front of
+  the live camera; the bench scene is static.
+- EfficientDet-Lite0 is a general COCO detector, not a purpose-trained surveillance model. It
+  will miss small or distant people, and nothing here measures its false-positive rate.
+- No NMS or tracking-by-identity: the policy picks the best box per sampled frame, so identity
+  can switch between frames.
+
+---
+
+### Critical operational blockers — reviewed 2026-12-02
+
+#### Outbox Publisher runtime is not deployed
+- `outbox_worker.py` contains a worker entry point, but the Edge Dockerfile CMD starts only Uvicorn.
+- `deploy/nas/docker-compose.edge.yml` currently defines only `postgres` and `edge-api`; it does not define an `outbox-worker` service or inject MQTT connection settings.
+- Under the committed Compose deployment, event rows can be committed with `outbox_events.status=pending`, but the Publisher does not run. Without a worker claim, `attempts` remains unchanged and `published_at` remains null.
+- There is no dedicated outbox pending-age/dead-row alert in the current deployment definition.
+- **Update 2026-12-12:** the missing `outbox-worker` service is now defined in
+  `deploy/nas/docker-compose.edge.yml` behind the `mqtt` profile, so the publisher starts
+  once `AEGIS_MQTT_HOST` is set. The worker also no longer demands a CA
+  (`AEGIS_MQTT_CA_FILE` is optional and the port follows that choice) and retries a failed
+  broker connection with capped backoff instead of exiting. A dedicated pending-age and
+  dead-row alert is still absent.
+- Status: Outbox persistence implemented; Publisher runtime deployment and operational monitoring NOT IMPLEMENTED / NOT VERIFIED. Phase F0 must precede Central event-consumer integration acceptance.
+
+#### Device revoke and token rotation APIs are absent
+
+**Update 2026-12-12 - implemented.** The routes now exist in
+`backend/edge/aegis_edge/routers/admin_devices.py`:
+
+- `GET /api/v1/admin/sites/{site_id}/devices` lists site devices with revocation state and
+  credential expiry.
+- `POST .../devices/{device_id}/revoke` sets `revoked` and writes `DEVICE_REVOKED` to the
+  admin audit trail. Revocation withdraws the credential and keeps the device row, its
+  recordings and its events: destroying evidence to withdraw a credential would be the
+  wrong trade.
+- `POST .../devices/{device_id}/rotate-token` issues a fresh credential and returns it once.
+  A revoked device is refused with `409 device_revoked`, so rotation cannot be used to
+  silently un-revoke one.
+
+Verified end to end: a heartbeat succeeds with the old credential, revocation returns 200,
+and the same heartbeat is then refused with `401 invalid_device_credentials`. This also
+exposed a latent defect - `authenticate_device` compared a stored expiry directly against an
+aware `now`, which raises `TypeError` on any backend that returns naive timestamps - now
+normalised through a shared `_as_utc` helper.
+
+Still open: the Android client generates a new `device_code` per enrollment instead of a
+stable installation identity, so a reinstall creates a second device row rather than
+recovering the first; token rotation is not surfaced in the console UI either.
+- `routers/devices.py` currently exposes only enrollment and heartbeat routes.
+- The Device model has `revoked` and `token_expires_at` fields, and authentication rejects a revoked/expired credential, but no device revoke route or token rotation route is exposed.
+- Site User revoke is not a substitute for Device revoke.
+- Android currently calls `UUID.randomUUID()` inside each `NasDeviceEnrollmentClient.enroll()` invocation. This is not a stable installation ID. Repeated enrollment can create multiple device identities; the global unique constraint mainly prevents reusing the exact same device_code, but it does not automatically revoke an older device row or token.
+- Status: Device credential enforcement fields exist; device inventory/revocation, stable installation identity, token rotation and re-enrollment recovery NOT IMPLEMENTED. Close Phase B Gate 0 before reinstall/replacement or repeatable long-duration field tests. A same-install smoke test may proceed without reinstalling or resetting app data.
+
+#### Review-head bookkeeping
+- The reviewed branch snapshot above is fixed to the remote HEAD observed before these corrections.
+- Documentation correction commits advance the branch HEAD. Do not copy the fixed review SHA into a “current HEAD” field; query the branch/PR head for live state.
+- Latest CI evidence remains run 46784423864 (Android) and 46784423797 (Edge API) for code commit f70a8f37b2ed3f51801f897996e63a675ef1b881. Those runs do not validate the new documentation or close the operational blockers.
+
+---
+
+## Device identity stability (B1) - 2026-12-12
+
+Reinstalling the app used to create a second device row, stranding the previous row's recordings,
+events and PTZ bindings. The cause was `UUID.randomUUID()` per enrollment.
+
+### Implemented
+
+- `DeviceIdentity` derives the enrollment `device_code` by hashing values that survive an
+  uninstall (`ANDROID_ID`, manufacturer, model, package name) into a canonical UUID. A reinstall
+  reproduces the same value, so Edge recognises the device.
+- A blank `ANDROID_ID` is rejected rather than substituted: a constant fallback would collapse
+  every affected device into one shared identity, which is worse than failing at enrollment.
+- Edge enrollment now treats a known `device_code` as a reinstall, not a conflict: it reissues a
+  fresh token on the existing row and answers `200` instead of `201`. New devices still get `201`.
+- Two guards: a revoked device cannot re-enroll (`409 device_revoked`), so re-enrolling cannot
+  undo an administrative revocation; and a device already enrolled in a different site is refused
+  (`409 device_code_enrolled_elsewhere`).
+- Added `scripts/create_enrollment.py`, which was previously only describable by hand.
+
+Also fixed: enrollment compared `grant.expires_at` against an aware `now`, the same naive-datetime
+defect previously fixed in `authenticate_device`. SQLite raises `TypeError` there; PostgreSQL hid
+it. Both now go through `_as_utc`.
+
+### Verified
+
+- 6 backend tests (85 total): first enrollment, reinstall reusing the row, token rotation on
+  reinstall, revoked device refused, cross-site refused, single-use grant.
+- 7 Android unit tests for the derivation: stable across calls, distinct per device/model/app,
+  canonical UUID shape, raw identifiers absent from the output, blank ID rejected.
+
+### On hardware
+
+1. Enrolled on a Xiaomi M2012K10C. Edge stored `Device ID 37033660-1571-444c-a8da-47d9afa8358e`
+   with derived `device_code e35d3a54-924e-260b-0bc0-e0c531a20142`.
+2. Ran `pm clear` to simulate a reinstall, then enrolled again with a new code.
+3. The app showed the **same** Device ID, and the database still held exactly one device row.
+
+### Not done
+
+- The identity is not perfect: a factory reset changes `ANDROID_ID`, producing a new device.
+  Recovery from that still needs the admin revoke and re-enroll flow.
+- The token rotation route is not surfaced in the console UI yet.

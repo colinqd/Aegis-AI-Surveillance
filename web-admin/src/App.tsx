@@ -1,11 +1,11 @@
 import {useEffect,useMemo,useState} from "react";
 import type {FormEvent} from "react";
 import {apiClient,ApiError,Session} from "./api";
-import {canManageSite,canPlaceLegalHold} from "./permissions";
+import {canCommandPtz,canManageSite,canPlaceLegalHold} from "./permissions";
 import {capacityTrendCoordinates,capacityTrendPoints} from "./capacityChart";
-import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent} from "./types";
-type Page="overview"|"events"|"recordings"|"retention"|"holds"|"admin";
-const labels:Record<Page,string>={overview:"总览",events:"事件时间线",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
+import type {Role,Capacity,CapacityHistory,EventPage,RecordingPage,RetentionPolicy,LegalHold,SiteUser,AuditEvent,PtzList,DeviceList,BufferedReport} from "./types";
+type Page="overview"|"devices"|"events"|"buffer"|"ptz"|"recordings"|"retention"|"holds"|"admin";
+const labels:Record<Page,string>={overview:"总览",devices:"设备健康",events:"事件时间线",buffer:"录像缓冲",ptz:"云台控制",recordings:"录像",retention:"留存策略",holds:"Legal Holds",admin:"管理与审计"};
 const admin=canManageSite, writer=canPlaceLegalHold;
 const fmt=(n?:number|null)=>n==null?"—":n>=1024**4?(n/1024**4).toFixed(2)+" TB":n>=1024**3?(n/1024**3).toFixed(2)+" GB":(n/1024**2).toFixed(1)+" MB";
 const dt=(s?:string|null)=>s?new Date(s).toLocaleString():"—";
@@ -37,7 +37,10 @@ function App(){
  <main className="main"><header className="top"><div><p className="eyebrow">SITE OPERATIONS</p><h1>{labels[page]}</h1></div><span className="muted">已连接 · {session.userId.slice(0,8)}…</span></header>
  {err&&<div className="alert error">{err}<button onClick={()=>setErr("")}>关闭</button></div>}{notice&&<div className="alert success">{notice}<button onClick={()=>setNotice("")}>关闭</button></div>}
  {page==="overview"&&<Overview api={api} fail={fail}/>}
+ {page==="devices"&&<Devices api={api}/>}
  {page==="events"&&<EventsTimeline api={api}/>}
+ {page==="buffer"&&<BufferView api={api}/>}
+ {page==="ptz"&&<PtzPanel api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="recordings"&&<Recordings api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="retention"&&<Retention api={api} role={session.role} fail={fail} ok={ok}/>}
  {page==="holds"&&<Holds api={api} role={session.role} fail={fail} ok={ok}/>}
@@ -114,12 +117,12 @@ function Recordings({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void
 }
 function Retention({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
  const pol=useFetch(()=>api.get<{policies:RetentionPolicy[]}>(api.site("/retention-policies")),[api]),cap=useFetch(()=>api.get<Capacity>(api.site("/storage")),[api]);
- const [event,E]=useState(""),[severity,V]=useState("medium"),[days,D]=useState(""),[quota,Q]=useState(""),[warn,W]=useState(""),[critical,C]=useState("");
+ const [event,E]=useState(""),[severity,V]=useState("medium"),[days,D]=useState(""),[recomputeExisting,R]=useState(false),[quota,Q]=useState(""),[warn,W]=useState(""),[critical,C]=useState("");
  useEffect(()=>{const q=cap.data?.site_quota;if(q?.quota_bytes)Q(String(q.quota_bytes));if(q?.warning_percent)W(String(q.warning_percent));if(q?.critical_percent)C(String(q.critical_percent));},[cap.data]);
- async function savePolicy(e:FormEvent){e.preventDefault();try{await api.put(api.site("/retention-policies"),{event_type:event.trim(),severity,retention_days:Number(days)});ok("留存策略已保存。");E("");D("");pol.reload();}catch(x){fail(x);}}
+ async function savePolicy(e:FormEvent){e.preventDefault();try{const result=await api.put<{retention_scope:string;recompute_result:{segments_selected:number;segments_updated:number;segments_unchanged:number;segments_skipped_unavailable:number;truncated:boolean}|null}>(api.site("/retention-policies"),{event_type:event.trim(),severity,retention_days:Number(days),recompute_existing:recomputeExisting});ok(result.recompute_result?`策略已保存并重算已有录像：选中 ${result.recompute_result.segments_selected}，更新 ${result.recompute_result.segments_updated}，未变 ${result.recompute_result.segments_unchanged}${result.recompute_result.truncated?"（达到本次上限，请再次执行）":""}。`:"留存策略已保存，仅影响之后建立的事件关联。");E("");D("");R(false);pol.reload();}catch(x){fail(x);}}
  async function saveQuota(e:FormEvent){e.preventDefault();try{await api.put(api.site("/storage-policy"),{quota_bytes:Number(quota),warning_percent:Number(warn),critical_percent:Number(critical),enabled:true});ok("容量配额已更新。");cap.reload();}catch(x){fail(x);}}
  return <section><div className="section-head"><div><h2>留存与容量治理</h2><p>不自动设定留存天数或站点配额</p></div></div><div className="panel"><h3>事件分级留存策略</h3><div className="table-wrap"><table><thead><tr><th>事件类型</th><th>严重级别</th><th>留存天数</th><th>更新时间</th></tr></thead><tbody>{pol.data?.policies.map(x=><tr key={x.event_type+x.severity}><td>{x.event_type}</td><td>{x.severity}</td><td>{x.retention_days} 天</td><td>{dt(x.updated_at)}</td></tr>)}</tbody></table><Empty loading={pol.loading} empty={!pol.loading&&!pol.data?.policies.length}/></div>
- {admin(role)&&<form className="form-row" onSubmit={savePolicy}><label>事件类型<input value={event} onChange={e=>E(e.target.value)} maxLength={64} required placeholder="fall_detected"/></label><label>严重级别<select value={severity} onChange={e=>V(e.target.value)}>{["info","low","medium","high","critical"].map(x=><option key={x}>{x}</option>)}</select></label><label>留存天数<input type="number" min="1" max="3650" value={days} onChange={e=>D(e.target.value)} required/></label><button className="primary">保存策略</button></form>}</div>
+ {admin(role)&&<form className="form-row" onSubmit={savePolicy}><label>事件类型<input value={event} onChange={e=>E(e.target.value)} maxLength={64} required placeholder="fall_detected"/></label><label>严重级别<select value={severity} onChange={e=>V(e.target.value)}>{["info","low","medium","high","critical"].map(x=><option key={x}>{x}</option>)}</select></label><label>留存天数<input type="number" min="1" max="3650" value={days} onChange={e=>D(e.target.value)} required/></label><label className="check"><input type="checkbox" checked={recomputeExisting} onChange={e=>R(e.target.checked)}/>同时重算已有关联录像</label><button className="primary">保存策略</button></form>}{admin(role)&&<p className="muted">默认仅影响之后建立的事件关联；勾选追溯重算后，会按全局期限与该段所有关联事件中的最长期限更新已有录像，可能延长旧证据保留。</p>}</div>
  <div className="panel"><h3>站点存储配额</h3><p className="muted">当前配额：{fmt(cap.data?.site_quota?.quota_bytes)} · 已用 {fmt(cap.data?.site_quota?.used_bytes)} · 预留 {fmt(cap.data?.site_quota?.reserved_bytes)}</p>{admin(role)?<form className="form-row" onSubmit={saveQuota}><label>配额（bytes）<input type="number" min="1" value={quota} onChange={e=>Q(e.target.value)} required/></label><label>警告阈值 %<input type="number" min="1" max="99" value={warn} onChange={e=>W(e.target.value)} required/></label><label>严重阈值 %<input type="number" min="2" max="100" value={critical} onChange={e=>C(e.target.value)} required/></label><button className="primary">更新配额</button></form>:<p className="muted">仅 Site Admin 可修改。</p>}</div></section>;
 }
 function Holds({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
@@ -128,8 +131,28 @@ function Holds({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(
  async function release(id:string){const reason=reasons[id]?.trim();if(!reason||reason.length<3){fail(new Error("解除保全必须填写至少 3 个字符的原因。"));return;}if(!window.confirm("确认解除 Legal Hold？该操作会写入审计日志。"))return;try{await api.post(api.site("/legal-holds/"+encodeURIComponent(id)+"/release"),{reason});ok("Legal Hold 已解除。");data.reload();}catch(e){fail(e);}}
  return <section><div className="section-head"><div><h2>Legal Holds</h2><p>解除需要 Site Admin 权限和书面原因</p></div><label className="check"><input type="checkbox" checked={active} onChange={e=>A(e.target.checked)}/>仅活动保全</label></div>{data.data?.legal_holds.map(h=><article className="panel" key={h.hold_id}><div className="between"><b>{h.released_at?"已解除":"活动中"}</b><small>{dt(h.placed_at)}</small></div><p>Segment <code>{h.segment_id}</code></p><p>Device <code>{h.device_id}</code></p><p>{h.reason}</p><small className="muted">设置人：{h.placed_by}</small>{!h.released_at&&admin(role)&&<form className="form-row" onSubmit={e=>{e.preventDefault();void release(h.hold_id);}}><label>解除原因<input value={reasons[h.hold_id]??""} onChange={e=>R(x=>({...x,[h.hold_id]:e.target.value}))} required minLength={3}/></label><button className="danger">解除保全</button></form>}{h.released_at&&<p className="muted">解除时间 {dt(h.released_at)} · {h.release_reason}</p>}</article>)}<Empty loading={data.loading} empty={!data.loading&&!data.data?.legal_holds.length}/></section>;
 }
+/** Loads audit pages on demand; the API pages by before_id, not offset. */
+function useAuditPages(api:API){
+ const [events,E]=useState<AuditEvent[]>([]);
+ const [cursor,C]=useState<number|null|undefined>(undefined);
+ const [loading,L]=useState(true);
+ const [err,X]=useState("");
+ async function load(next:number|null|undefined){
+  L(true);X("");
+  try{
+   const q=next==null?"/audit?limit=50":"/audit?limit=50&before_id="+next;
+   const page=await api.get<{audit_events:AuditEvent[];next_before_id:number|null}>(api.site(q));
+   E(old=>next==null?page.audit_events:[...old,...page.audit_events]);
+   C(page.next_before_id);
+  }catch(e){X(e instanceof Error?e.message:"加载失败");}
+  finally{L(false);}
+ }
+ useEffect(()=>{void load(undefined);},[api]);
+ return {events,loading,error:err,hasMore:cursor!=null,loadMore:()=>void load(cursor)};
+}
+
 function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
- const users=useFetch(()=>api.get<{users:SiteUser[]}>(api.site("/users")),[api]),audit=useFetch(()=>api.get<{audit_events:AuditEvent[]}>(api.site("/audit?limit=50")),[api]);
+ const users=useFetch(()=>api.get<{users:SiteUser[]}>(api.site("/users")),[api]),audit=useAuditPages(api);
  const [email,E]=useState(""),[name,N]=useState(""),[newRole,R]=useState<Role>("viewer"),[ttl,T]=useState("90"),[token,Token]=useState("");
  if(!admin(role))return <div className="panel"><h2>需要 Site Admin 权限</h2><p className="muted">用户和管理审计仅对 Site Admin 开放。</p></div>;
  async function create(e:FormEvent){e.preventDefault();try{const x=await api.post<{access_token:string}>(api.site("/users"),{email,display_name:name,role:newRole,ttl_days:Number(ttl)});Token(x.access_token);E("");N("");ok("用户创建成功。Token 仅在当前页面显示一次。");users.reload();}catch(x){fail(x);}}
@@ -137,6 +160,82 @@ function Administration({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>
  return <section><div className="section-head"><div><h2>用户与审计</h2><p>管理身份生命周期与操作记录</p></div></div>{token&&<div className="alert warning"><div><b>一次性 Access Token</b><p className="token">{token}</p><small>立即安全交付；不会写入浏览器持久存储。</small></div><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(token)}>复制</button><button className="link" onClick={()=>Token("")}>隐藏</button></div>}
  <div className="panel"><h3>创建站点用户</h3><form className="form-row" onSubmit={create}><label>Email<input type="email" value={email} onChange={e=>E(e.target.value)} required/></label><label>显示名称<input value={name} onChange={e=>N(e.target.value)} required/></label><label>角色<select value={newRole} onChange={e=>R(e.target.value as Role)}><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="site_admin">Site Admin</option></select></label><label>有效期（天）<input type="number" min="1" max="365" value={ttl} onChange={e=>T(e.target.value)} required/></label><button className="primary">创建用户</button></form></div>
  <div className="panel"><h3>站点用户</h3><div className="table-wrap"><table><thead><tr><th>用户</th><th>角色</th><th>状态</th><th>到期时间</th><th>操作</th></tr></thead><tbody>{users.data?.users.map(u=><tr key={u.user_id}><td>{u.display_name}<small>{u.email}</small></td><td>{u.role}</td><td>{u.revoked?"已撤销":"有效"}</td><td>{dt(u.expires_at)}</td><td>{!u.revoked?<button className="link" onClick={()=>void revoke(u.user_id)}>撤销</button>:"—"}</td></tr>)}</tbody></table><Empty loading={users.loading} empty={!users.loading&&!users.data?.users.length}/></div></div>
- <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.data?.audit_events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.data?.audit_events.length}/></div></div></section>;
+ <div className="panel"><h3>管理审计日志</h3><div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>操作</th><th>资源</th></tr></thead><tbody>{audit.events.map(a=><tr key={a.id}><td>{dt(a.created_at)}</td><td>{a.actor_user_id.slice(0,8)}…</td><td>{a.actor_role}</td><td>{a.action}</td><td>{a.resource_type} {a.resource_id}<details className="audit-details"><summary>详情</summary><pre>{JSON.stringify(a.details??{},null,2)}</pre></details></td></tr>)}</tbody></table><Empty loading={audit.loading} empty={!audit.loading&&!audit.events.length}/></div>{audit.error&&<p className="error">{audit.error}</p>}{audit.hasMore&&<button className="secondary" disabled={audit.loading} onClick={audit.loadMore}>加载更多</button>}</div></section>;
 }
+function PtzPanel({api,role,fail,ok}:{api:API;role:Role;fail:(e:unknown)=>void;ok:(s:string)=>void}){
+ const data=useFetch(()=>api.get<PtzList>(api.site("/ptz")),[api]);
+ const [selected,S]=useState(""),[pan,P]=useState("90"),[tilt,T]=useState("90");
+ const devices=data.data?.devices??[];
+ const current=devices.some(d=>d.device_id===selected)?selected:(devices[0]?.device_id??"");
+ async function send(mode:string,extra?:Record<string,number>){
+  if(!current){fail(new Error("没有可用设备。"));return;}
+  try{await api.post(api.site("/ptz/commands"),{device_id:current,mode,valid_for_ms:800,...extra});ok("云台命令已下发，等待执行器回报。");data.reload();
+      // The executor reports asynchronously, so refresh again once it has had time to apply.
+      window.setTimeout(()=>data.reload(),1500);}catch(e){fail(e);}
+ }
+ return <section>
+  <div className="section-head"><div><h2>云台控制</h2><p>显示执行器回报的实际角度；命令即时下发且受 TTL 约束</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  <div className="panel"><h3>执行器状态</h3><div className="table-wrap"><table><thead><tr><th>设备</th><th>模式</th><th>Pan</th><th>Tilt</th><th>状态</th><th>上报时间</th></tr></thead><tbody>
+   {devices.map(d=><tr key={d.device_id}><td>{d.name}<small>{d.device_id.slice(0,8)}…</small>{d.bound_executor_device_id&&<small className="muted">→ 执行器 {d.bound_executor_device_id.slice(0,8)}…</small>}</td><td>{d.mode??"—"}</td><td>{d.pan_deg==null?"—":d.pan_deg.toFixed(1)}</td><td>{d.tilt_deg==null?"—":d.tilt_deg.toFixed(1)}</td><td>{d.status??"—"}</td><td>{dt(d.reported_at)}</td></tr>)}
+  </tbody></table><Empty loading={data.loading} empty={!data.loading&&!devices.length}/></div></div>
+  <div className="panel"><h3>手动控制</h3>
+   {canCommandPtz(role)?
+    <form className="form-row" onSubmit={e=>{e.preventDefault();void send("MANUAL",{pan_target_deg:Number(pan),tilt_target_deg:Number(tilt)});}}>
+     <label>设备<select value={current} onChange={e=>S(e.target.value)}>{devices.map(d=><option key={d.device_id} value={d.device_id}>{d.name}</option>)}</select></label>
+     <label>Pan 角度<input type="number" min="8" max="172" step="0.5" value={pan} onChange={e=>P(e.target.value)} required/></label>
+     <label>Tilt 角度<input type="number" min="35" max="145" step="0.5" value={tilt} onChange={e=>T(e.target.value)} required/></label>
+     <button className="primary">应用角度</button>
+     <button type="button" className="secondary" onClick={()=>void send("HOME")}>回 Home</button>
+     <button type="button" className="secondary" onClick={()=>void send("STOP")}>停止</button>
+    </form>
+   :<p className="muted">只有 Operator 或 Site Admin 可以下发云台命令。</p>}
+  </div>
+ </section>;
+}
+
+const stateLabel:Record<string,string>={online:"在线",offline:"离线",revoked:"已吊销",never_seen:"未上报"};
+function Devices({api}:{api:API}){
+ const data=useFetch(()=>api.get<DeviceList>(api.site("/devices")),[api]);
+ const rows=data.data?.devices??[];
+ const problems=rows.filter(d=>d.problems.length>0);
+ return <section>
+  <div className="section-head"><div><h2>设备健康</h2><p>心跳超过 45 分钟未到达即判定离线；离线时不显示过期的组件状态</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  {problems.length>0&&<div className="alert warning">{problems.length} 台设备存在异常。</div>}
+  <div className="panel"><div className="table-wrap"><table><thead><tr><th>设备</th><th>状态</th><th>最后心跳</th><th>网络</th><th>摄像头</th><th>录像</th><th>AI</th><th>电量</th><th>问题</th></tr></thead><tbody>
+   {rows.map(d=><tr key={d.device_id}>
+    <td>{d.name}<small>{d.device_id.slice(0,8)}…</small></td>
+    <td><span className={d.state==="online"?"tag ok":"tag bad"}>{stateLabel[d.state]??d.state}</span></td>
+    <td>{d.heartbeat_age_seconds==null?"—":Math.round(d.heartbeat_age_seconds/60)+" 分钟前"}</td>
+    <td>{d.network_type??"—"}</td>
+    <td>{d.camera_status??"—"}</td>
+    <td>{d.recording_status??"—"}</td>
+    <td>{d.ai_status??"—"}</td>
+    <td>{d.battery_percent==null?"—":d.battery_percent+"%"}</td>
+    <td>{d.problems.length?d.problems.join(", "):"—"}</td>
+   </tr>)}
+  </tbody></table><Empty loading={data.loading} empty={!data.loading&&!rows.length}/></div></div>
+ </section>;
+}
+
+
+function BufferView({api}:{api:API}){
+ const data=useFetch(()=>api.get<BufferedReport>(api.site("/buffered-recordings")),[api]);
+ const r=data.data;
+ const pct=(n:number,t:number)=>t>0?Math.round(n*100/t)+"%":"—";
+ const total=r?(r.protected.bytes+r.ordinary.bytes):0;
+ return <section>
+  <div className="section-head"><div><h2>录像缓冲</h2><p>相机连续录制；只有检测到人/狗/猫/车附近的片段与最近 15 分钟会长期保留，其余被覆盖</p></div><button className="secondary" onClick={()=>data.reload()}>刷新</button></div>
+  <div className="cards">
+   <Stat name="受保护" value={r?String(r.protected.count)+" 段":"—"} sub={r?fmt(r.protected.bytes)+" · "+pct(r.protected.bytes,total):undefined}/>
+   <Stat name="普通录像" value={r?String(r.ordinary.count)+" 段":"—"} sub={r?fmt(r.ordinary.bytes)+" · "+pct(r.ordinary.bytes,total):undefined}/>
+   <Stat name="采样片段" value={r?String(r.sampled_segments):"—"} sub="最近 500 段"/>
+  </div>
+  <div className="panel"><h3>受保护片段</h3><p className="muted">由事件窗口或 Legal Hold 保护，不会被覆盖。</p>
+   <div className="table-wrap"><table><thead><tr><th>开始时间</th><th>设备</th><th>大小</th><th>原因</th></tr></thead><tbody>
+    {r?.protected.segments.map(s=><tr key={s.segment_id}><td>{dt(s.started_at)}</td><td>{s.device_id.slice(0,8)}…</td><td>{fmt(s.size_bytes)}</td><td>{s.legal_hold?"Legal Hold":"事件窗口"}</td></tr>)}
+   </tbody></table><Empty loading={data.loading} empty={!data.loading&&!r?.protected.segments.length}/></div></div>
+  {r&&<p className="muted">采样于 {dt(r.sampled_at)} · 数据来自已上传到 Edge 的片段，设备本地尚未上传的部分不计入。</p>}
+ </section>;
+}
+
 export default App;

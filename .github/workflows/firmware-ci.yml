@@ -1,0 +1,42 @@
+name: Firmware CI
+
+on:
+  push:
+    paths:
+      - "firmware/esp32-ptz/**"
+      - ".github/workflows/firmware-ci.yml"
+  pull_request:
+    paths:
+      - "firmware/esp32-ptz/**"
+      - ".github/workflows/firmware-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+      - name: Build the default (unconfigured) firmware
+        # List the targets explicitly: a bare `pio run` also compiles the host test
+        # environment, whose main.cpp needs Arduino.h and can never link off-target.
+        run: pio run -e esp32dev -e esp32s3 -d firmware/esp32-ptz
+      - name: Run the safety logic on the host
+        run: pio test -e native -d firmware/esp32-ptz
+      - name: Assert no credential is baked into the source tree
+        run: |
+          set -euo pipefail
+          # The transport must stay disabled unless credentials are supplied as build flags.
+          grep -q 'AEGIS_DEVICE_TOKEN ""' firmware/esp32-ptz/include/config.h
+          grep -q 'AEGIS_TLS_CA_PEM ""' firmware/esp32-ptz/include/config.h
+          # A missing CA must fail closed instead of falling back to an unverified connection.
+          grep -q 'tls_ca_required' firmware/esp32-ptz/src/ptz_client.h
+          echo "firmware credential and TLS guards present"

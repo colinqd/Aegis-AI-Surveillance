@@ -29,7 +29,11 @@ Replace the sample hostname, email, network and upstream with deployment values.
 
 ## 3. Edge API prerequisites
 
-- Apply all Alembic migrations through revision `0008_site_admin_rbac` before enabling the console.
+- Apply all Alembic migrations to head (`0010_ptz_executor_binding`) before enabling the console.
+  The PTZ panel reads `ptz_states` and `ptz_executors`, which later revisions create; against an
+  older database those panels fail rather than showing nothing.
+- Confirm the applied revision with `psql -c 'SELECT version_num FROM alembic_version'` instead of
+  trusting this document; the chain head moves.
 - Verify `AEGIS_TOKEN_PEPPER` is a strong secret (at least 32 random characters) and is stored outside the image and source control.
 - Verify `AEGIS_RECORDINGS_MOUNT_PATH` is the actual mounted NAS volume and `AEGIS_REQUIRE_RECORDINGS_MOUNT=true`.
 - Bootstrap the first Site Admin from a trusted shell. Capture the one-time bearer token into an approved secret manager; never place it in compose files, logs, browser storage or shell history.
@@ -39,9 +43,15 @@ Replace the sample hostname, email, network and upstream with deployment values.
 
 The chart reads saved snapshots; it does not calculate or fake historical values. Schedule the collector on the NAS for each site, for example every 15 minutes:
 
+With the Compose deployment described in INIT-025, Edge runs in a container, so run the
+collector inside it rather than from a host virtualenv:
+
 ```cron
-*/15 * * * * cd /opt/aegis/backend/edge && /opt/aegis/.venv/bin/python -m aegis_edge.capacity_snapshot --site-id <SITE_UUID> --minimum-interval-minutes 15
+*/15 * * * * docker exec edge-api python -m aegis_edge.capacity_snapshot --site-id <SITE_UUID> --minimum-interval-minutes 15
 ```
+
+If your deployment instead installs Edge directly on the host, substitute that interpreter and
+working directory; the module and arguments are the same.
 
 Run it under a dedicated service account with database access and read access to the mounted volume. Confirm that the capacity-history endpoint returns snapshots. Account for the snapshot interval and NAS I/O before increasing sampling frequency.
 

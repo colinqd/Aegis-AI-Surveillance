@@ -260,3 +260,58 @@ class SiteCapacitySnapshot(Base):
     quota_bytes: Mapped[int | None] = mapped_column(BigInteger)
     quota_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+class PtzCommand(Base):
+    """Latest issued pan/tilt command for a device.
+
+    Edge is the rendezvous, not the actuator: the controller posts a short-lived command,
+    the device executor polls for it once and reports the applied state. Expiry is enforced
+    here so a device that reconnects late cannot replay a stale target.
+    """
+
+    __tablename__ = "ptz_commands"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    device_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    # Null when the console issued the command; otherwise the controller device that did.
+    controller_device_id: Mapped[str | None] = mapped_column(String(36))
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    track_id: Mapped[str | None] = mapped_column(String(128))
+    pan_target_deg: Mapped[float | None] = mapped_column(Float)
+    tilt_target_deg: Mapped[float | None] = mapped_column(Float)
+    valid_for_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+
+
+class PtzState(Base):
+    """Last state reported by the PTZ executor."""
+
+    __tablename__ = "ptz_states"
+    device_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    command_id: Mapped[str | None] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    pan_deg: Mapped[float | None] = mapped_column(Float)
+    tilt_deg: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PtzExecutor(Base):
+    """Binds a controller device to the PTZ executor that carries out its targets.
+
+    The Android device computes targets; the ESP32 moves the mount. They are different
+    devices with their own credentials, so a site-level binding is what lets a controller
+    address an executor without either device impersonating the other.
+    """
+
+    __tablename__ = "ptz_executors"
+    controller_device_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    site_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    executor_device_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    bound_by: Mapped[str | None] = mapped_column(String(36))
+    bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
