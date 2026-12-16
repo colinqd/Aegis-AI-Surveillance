@@ -48,9 +48,21 @@ def pg_environment(raw_url: str) -> dict[str, str]:
     return env
 
 
+def _pg_executable(name: str) -> str:
+    pg_bin = os.environ.get("AEGIS_PG_BIN", "").strip()
+    if pg_bin:
+        candidate = Path(pg_bin) / name
+        if os.name == "nt" and candidate.with_suffix(".exe").is_file():
+            candidate = candidate.with_suffix(".exe")
+        return str(candidate)
+    return name
+
+
 def run_host(command: list[str], env: dict[str, str], *, capture: bool = False) -> str:
+    command = [_pg_executable(command[0]), *command[1:]]
     result = subprocess.run(
         command, env=env, text=True, check=False,
+        encoding="utf-8", errors="replace",
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -94,7 +106,7 @@ def scalar(sql: str, env: dict[str, str], container: str | None) -> str:
             fail(f"psql in PostgreSQL container failed: {result.stderr.strip()}")
         return result.stdout.strip()
     return run_host(
-        ["psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        [_pg_executable("psql"), "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql],
         env, capture=True,
     )
 
@@ -108,7 +120,7 @@ def write_dump(dump_path: Path, source: dict[str, str], container: str | None) -
         ]
     else:
         command = [
-            "pg_dump", "--format=custom", "--no-owner", "--no-acl",
+            _pg_executable("pg_dump"), "--format=custom", "--no-owner", "--no-acl",
             "--file", str(dump_path),
         ]
     if container:
@@ -149,7 +161,7 @@ def inspect_dump(dump_path: Path, source: dict[str, str], container: str | None,
         if result.returncode:
             fail(f"pg_restore --list in PostgreSQL container failed: {result.stderr.strip()}")
     else:
-        run_host(["pg_restore", "--list", str(dump_path)], source, capture=True)
+        run_host([_pg_executable("pg_restore"), "--list", str(dump_path)], source, capture=True)
 
 
 def restore_dump(dump_path: Path, target: dict[str, str], container: str | None, remote_path: str | None) -> None:
@@ -167,7 +179,7 @@ def restore_dump(dump_path: Path, target: dict[str, str], container: str | None,
             fail(f"pg_restore in PostgreSQL container failed: {result.stderr.strip()}")
     else:
         run_host([
-            "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
+            _pg_executable("pg_restore"), "--exit-on-error", "--no-owner", "--no-acl",
             "--dbname", target["PGDATABASE"], "--host", target["PGHOST"],
             "--port", target["PGPORT"], "--username", target["PGUSER"], str(dump_path),
         ], target)
@@ -207,8 +219,13 @@ def main() -> int:
         if (source["PGHOST"], source["PGPORT"]) != (target["PGHOST"], target["PGPORT"]):
             fail("Container-mode restore requires source and target databases on the same PostgreSQL server.")
     else:
+        pg_bin = os.environ.get("AEGIS_PG_BIN", "").strip()
         for binary in ("pg_dump", "pg_restore", "psql"):
-            if not shutil.which(binary):
+            executable = _pg_executable(binary) if pg_bin else binary
+            if pg_bin:
+                if not Path(executable).is_file():
+                    fail(f"Required PostgreSQL client command is missing: {executable}")
+            elif not shutil.which(binary):
                 fail(f"Required PostgreSQL client command is missing: {binary}")
 
     # The restore target must already exist and contain no user relations.

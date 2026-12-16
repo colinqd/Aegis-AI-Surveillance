@@ -21,6 +21,7 @@ face-data/
 
 # Android / Gradle
 .gradle/
+.kotlin/
 **/build/
 local.properties
 .idea/
