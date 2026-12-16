@@ -30,9 +30,19 @@
 #define AEGIS_TLS_CA_PEM ""
 #endif
 
+// Servo pins are overridable per target: the classic ESP32 breaks GPIO18/19 out, but
+// the ESP32-S3 spends GPIO19 on its native USB pair, so that target moves the tilt
+// servo to another pin from the build flags.
+#ifndef AEGIS_PAN_PIN
+#define AEGIS_PAN_PIN 18
+#endif
+#ifndef AEGIS_TILT_PIN
+#define AEGIS_TILT_PIN 19
+#endif
+
 namespace cfg {
-constexpr int PAN_PIN = 18;
-constexpr int TILT_PIN = 19;
+constexpr int PAN_PIN = AEGIS_PAN_PIN;
+constexpr int TILT_PIN = AEGIS_TILT_PIN;
 
 constexpr float PAN_MIN_DEG = 8.0f;
 constexpr float PAN_MAX_DEG = 172.0f;
